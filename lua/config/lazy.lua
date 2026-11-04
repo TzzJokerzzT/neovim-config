@@ -20,8 +20,12 @@ require("lazy").setup({
     { "LazyVim/LazyVim", import = "lazyvim.plugins" },
     -- import/override with your plugins
 
+    -- Language support plugins (TypeScript LSP + code actions)
+    { import = "lazyvim.plugins.extras.lang.typescript" },
+
     -- Formatting plugins
-    { import = "lazyvim.plugins.extras.lang.typescript.biome" },
+    -- Biome is NOT imported globally; it's auto-detected per project
+    -- via plugins/project-tools.lua (checks for biome.json)
     { import = "lazyvim.plugins.extras.formatting.prettier" },
 
     -- Debbuging plugins
