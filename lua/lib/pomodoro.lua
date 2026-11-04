@@ -14,6 +14,8 @@ local config = {
   work_time = 25 * 60, -- 25 minutes in seconds (customizable)
   standby_time = 3 * 60, -- 3 minutes standby
   break_time = 10 * 60, -- 10 minutes break
+  sound_enabled = true, -- Enable/disable alert sounds
+  sound_file = vim.fn.stdpath("config") .. "/ringtone/phone.mp3", -- Alert sound file
 }
 
 -- Timer state
@@ -112,6 +114,23 @@ local function notify(message, level, title)
   })
 end
 
+-- Play alert sound
+local function play_sound()
+  if not config.sound_enabled or not config.sound_file then
+    return
+  end
+
+  -- Check if file exists
+  if vim.fn.filereadable(config.sound_file) ~= 1 then
+    return
+  end
+
+  -- Play asynchronously with mpv (supports mp3 natively)
+  vim.fn.jobstart({ "mpv", "--no-video", "--really-quiet", config.sound_file }, {
+    detach = true,
+  })
+end
+
 -- Stop current timer
 local function stop_timer()
   if timer_state.timer then
@@ -179,6 +198,7 @@ start_work_session = function()
   timer_state.current_state = STATES.WORK
   timer_state.session_count = timer_state.session_count + 1
 
+  play_sound()
   notify(
     string.format(
       "🚀 ¡Sesión de trabajo #%d iniciada! ¡Vamos a darle! (%s)",
@@ -206,6 +226,7 @@ end
 start_standby = function()
   timer_state.current_state = STATES.STANDBY
 
+  play_sound()
   notify(
     string.format(
       "⏸️ ¡Tiempo de espera! Prepárate para el descanso... (%s)",
@@ -232,6 +253,7 @@ end
 start_break = function()
   timer_state.current_state = STATES.BREAK
 
+  play_sound()
   notify(
     string.format("☕ ¡Hora del descanso! Relájate y recarga energías (%s)", format_duration(config.break_time)),
     vim.log.levels.INFO,
@@ -241,6 +263,7 @@ start_break = function()
   local success = start_timer(config.break_time, function()
     -- Safe state transition
     timer_state.current_state = STATES.IDLE
+    play_sound()
     notify("✨ ¡Descanso terminado! ¿Listo para otra sesión productiva?", vim.log.levels.INFO, "🍅 ¡Completado!")
   end)
 
