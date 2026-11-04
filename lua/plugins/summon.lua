@@ -22,7 +22,7 @@ return {
         commands = {
           terminal = {
             type = "terminal", -- or "file"
-            command = "zellij", -- command to run (for "terminal" type) or file to open (for "file" type)
+            command = "tmux", -- command to run (for "terminal" type) or file to open (for "file" type)
             title = " Terminal   ",
             keymap = "<C-e>",
           },
@@ -32,19 +32,11 @@ return {
             title = " Opencode   ",
             keymap = "<leader>o",
           },
-          lazygit = {
-            type = "terminal",
-            command = "lazygit",
-            title = " LazyGit  ",
-            keymap = "<leader>ge",
-            height = 0.9, -- override global default
-            -- border_color = "#ff4444", -- custom border + title badge color
-            border = "rounded",
-            highlights = {
-              border = { fg = "#ff4444", bg = nil },
-              title = { fg = "#fdfcfe", bg = "#ff4444", bold = true },
-            },
-            terminal_passthrough_keys = {}, -- disable passthrough for lazygit
+          gentle_shell = {
+            type = "terminal", -- or "file"
+            command = "gentle-shell",
+            title = " Gentle-Shell   ",
+            keymap = "<leader>G",
           },
         },
       })
