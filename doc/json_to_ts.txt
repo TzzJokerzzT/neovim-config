@@ -1,0 +1,79 @@
+*json_to_ts.txt*  Turn JSON or an object literal into TypeScript types
+
+==============================================================================
+CONTENTS                                                    *json_to_ts*
+
+  json_to_ts-usage      Commands and keymaps
+  json_to_ts-inference  How types are inferred
+  json_to_ts-api        Lua API
+  json_to_ts-tests      Running the specs
+
+==============================================================================
+USAGE                                                   *json_to_ts-usage*
+
+:JsonToTs [Name]        Convert the whole buffer into a TypeScript split.
+                        When the buffer is empty, the `+` register is used,
+                        so you can also yank JSON and run the command.
+                        The root type name comes from [Name], else from the
+                        file name, else `Root`.
+
+:JsonToTs! [Name]       Same input, but replace the buffer in place.
+
+:{range}JsonToTs [Name] Convert only the given lines and replace them in
+                        place. This is what the visual keymap does.
+
+Keymaps (normal and visual):
+  <leader>jt            Convert the buffer into a split, or replace the
+                        selection with generated types.
+
+==============================================================================
+INFERENCE                                          *json_to_ts-inference*
+
+Input is strict JSON, JSONC (comments and trailing commas) or a JS/Lua-ish
+object literal: bare keys, single quotes, `:` or `=`, plus an optional
+`const name = ...;` wrapper, which makes a pasted TypeScript statement work.
+
+  string / number / boolean   -> string / number / boolean
+  null / undefined            -> null
+  object                      -> its own `interface`, named after its path
+  array                       -> `T[]`, `unknown[]` when empty
+  array of objects            -> one interface holding the merged shapes
+  mixed primitives            -> `(number | string)[]`
+  several samples merged      -> `string | null` when a field is null in one
+                                 sample and a string in another, and
+                                 `name?: string` for keys missing from a sample
+
+Several samples means several top-level values in the selection, one per
+line or comma separated:
+
+    {back_shiny: "a.png"}
+    {back_shiny: null}
+
+    export interface Sprite {
+      back_shiny: string | null;
+    }
+
+Interfaces are declared depth first, so a type always appears before the ones
+it references. Keys that are not valid TypeScript identifiers are quoted.
+
+==============================================================================
+API                                                       *json_to_ts-api*
+
+require("lib.json_to_ts").convert(input, opts)                  *json_to_ts.convert*
+    input: JSON/object source string, or a Lua table.
+    opts.name:   root type name (default "Root").
+    opts.export: false drops the `export` keyword.
+    Returns the generated TypeScript source, or raises on invalid input
+    with `line`/`column` information.
+
+require("lib.json_to_ts").defaults                     *json_to_ts.defaults*
+    Global defaults, e.g. `require("lib.json_to_ts").defaults.export = false`.
+
+==============================================================================
+TESTS                                                   *json_to_ts-tests*
+
+    nvim -l tests/json_to_ts_spec.lua
+
+Runs from the config root, prints the failed checks and exits non-zero.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

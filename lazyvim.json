@@ -1,7 +1,10 @@
 {
   "extras": [
+    "lazyvim.plugins.extras.ai.codeium",
     "lazyvim.plugins.extras.coding.mini-surround",
-    "lazyvim.plugins.extras.editor.neo-tree"
+    "lazyvim.plugins.extras.editor.neo-tree",
+    "lazyvim.plugins.extras.lang.astro",
+    "lazyvim.plugins.extras.lang.typescript.biome"
   ],
   "install_version": 8,
   "news": {
