@@ -6,6 +6,9 @@
 --
 -- NOTE: Biome is auto-detected per project via plugins/project-tools.lua.
 -- This root_dir override works together with that plugin to support monorepos.
+--
+
+local filesNames = { "javascript", "javascriptreact", "typescript", "typescriptreact", "vue", "astro" }
 
 return {
   {
@@ -29,6 +32,7 @@ return {
           end,
         },
         angularls = { enabled = false },
+        eslint = { filetypes = filesNames },
       },
     },
   },

@@ -1,21 +1,21 @@
 return {
   -- Cyberpunk 2077 Custom Theme
-  -- {
-  --   dir = vim.fn.stdpath("config") .. "/lua/cyberpunk_2077",
-  --   name = "cyberpunk_2077",
-  --   lazy = false,
-  --   priority = 1000,
-  --   config = function()
-  --     -- Setup the Cyberpunk 2077 colorscheme
-  --     require("cyberpunk_2077").setup({ transparent = true })
-  --
-  --     -- Setup language-specific highlights
-  --     require("cyberpunk_2077.languages").setup()
-  --
-  --     -- Apply the colorscheme
-  --     vim.cmd("colorscheme cyberpunk_2077")
-  --   end,
-  -- },
+  {
+    dir = vim.fn.stdpath("config") .. "/lua/cyberpunk_2077",
+    name = "cyberpunk_2077",
+    lazy = false,
+    priority = 1000,
+    config = function()
+      -- Setup the Cyberpunk 2077 colorscheme
+      require("cyberpunk_2077").setup({ transparent = true })
+
+      -- Setup language-specific highlights
+      require("cyberpunk_2077.languages").setup()
+
+      -- Apply the colorscheme
+      vim.cmd("colorscheme cyberpunk_2077")
+    end,
+  },
 
   -- Baiken Custom Theme
   -- {
@@ -42,14 +42,10 @@ return {
   --   lazy = false,
   --   priority = 1000,
   --   config = function()
-  --     -- Setup the C. Viper colorscheme with transparency
+  --     -- `setup()` applies the base groups, the language/treesitter groups and the
+  --     -- plugin integrations, and sets `vim.g.colors_name`. Calling
+  --     -- `:colorscheme c_viper` here would run all of it a second time.
   --     require("c_viper").setup({ transparent = true })
-  --
-  --     -- Setup language-specific highlights
-  --     require("c_viper.languages").setup()
-  --
-  --     -- Apply the colorscheme
-  --     vim.cmd("colorscheme c_viper")
   --   end,
   -- },
 
@@ -119,28 +115,28 @@ return {
   -- },
 
   -- Sugarpunk
-  {
-    "nikita-edel/sugarpunk.nvim",
-    priority = 1000,
-    config = function()
-      -- [[ this is optional, if you want to change something, these are the defaults
-      require("sugarpunk").setup({
-        transparent = true,
-        -- transparency = true,
-        styles = {
-          comments = { italic = true, bold = false },
-          keywords = { italic = false, bold = false },
-          booleans = { italic = false, bold = false },
-          functions = { italic = true, bold = true },
-          variables = { italic = false, bold = true },
-        },
-        -- overrides = {
-        --           Normal = { bg = "#123456" },
-        --           Macro  = { fg = "#654321" },
-        -- },
-      })
-
-      vim.cmd("colorscheme sugarpunk") -- or put this in init.lua
-    end,
-  },
+  -- {
+  --   "nikita-edel/sugarpunk.nvim",
+  --   priority = 1000,
+  --   config = function()
+  --     -- [[ this is optional, if you want to change something, these are the defaults
+  --     require("sugarpunk").setup({
+  --       transparent = true,
+  --       -- transparency = true,
+  --       styles = {
+  --         comments = { italic = true, bold = false },
+  --         keywords = { italic = false, bold = false },
+  --         booleans = { italic = false, bold = false },
+  --         functions = { italic = true, bold = true },
+  --         variables = { italic = false, bold = true },
+  --       },
+  --       -- overrides = {
+  --       --           Normal = { bg = "#123456" },
+  --       --           Macro  = { fg = "#654321" },
+  --       -- },
+  --     })
+  --
+  --     vim.cmd("colorscheme sugarpunk") -- or put this in init.lua
+  --   end,
+  -- },
 }

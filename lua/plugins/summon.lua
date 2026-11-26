@@ -22,7 +22,7 @@ return {
         commands = {
           terminal = {
             type = "terminal", -- or "file"
-            command = "tmux", -- command to run (for "terminal" type) or file to open (for "file" type)
+            command = "zellij", -- command to run (for "terminal" type) or file to open (for "file" type)
             title = " Terminal   ",
             keymap = "<C-e>",
           },
