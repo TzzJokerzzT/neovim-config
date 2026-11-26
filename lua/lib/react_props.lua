@@ -4,23 +4,40 @@
 -- things (S2):
 --
 --   USAGE     every prop passed at the JSX site, with its source text
---   DECLARED  the prop signature of the component, when it is defined in this
---             same buffer, contrasted against what the site passes
+--   DECLARED  the prop signature of the component, contrasted against what the
+--             site passes
 --
--- Resolution never leaves the buffer (S4): no import following, no LSP, no
--- shell. When the definition is not here, the panel says so (S5) instead of
--- inventing a signature.
+-- Resolution follows S4: the component declared in this buffer first, then the
+-- file a relative import in this buffer names (parsed with tree-sitter), then
+-- the LSP `textDocument/definition` request, which is the only stage that
+-- understands path aliases and re-exports. Each miss degrades to the next
+-- stage, and the panel says why the last one failed (S5) instead of inventing
+-- a signature. From stage 2 on one other file is read, never two.
+--
+-- LSP access goes through the single seam `M._lsp_definition`: one function to
+-- stub, one place that knows the shape of a sync LSP request.
 --
 -- API:
 --   require("lib.react_props").collect(bufnr?, row?, col?) -> model, reason
 --     row 0-indexed line, col 0-indexed byte column; both default to the cursor
 --     model.component   "Button"
---     model.props       { { name, value, kind } | { kind = "spread", spread } }
---     model.definition  { kind, line, type_name, declared = { { name, type, optional } } }
---     model.reason      why `definition` is nil
+--     model.path        buffer path, relative to the cwd when it can be
+--     model.props       { { name, value, type, type_source, kind }
+--                       | { kind = "spread", spread, type, type_source } }
+--     model.definition  { kind, line, type_name, type_source, origin, file,
+--                         display_path, declared = { { name, type, optional } } }
+--                       origin is "buffer", "import" or "lsp"; file is the
+--                       absolute path of the file that declares it
+--     model.reason      why `definition` is nil, or why nothing is declared
+--
+--   require("lib.react_props")._lsp_definition(bufnr, row, col)
+--     -> path, line, byte_col | nil, reason
+--     the stage 3 seam: the only function that talks to the LSP, so a test can
+--     stub one named entry point instead of the internals around it
 --
 --   require("lib.react_props").render(model, reason) -> string[]  panel body
 --   require("lib.react_props").toggle(opts)                      open or close
+--   require("lib.react_props").goto_definition() -> moved, reason
 --   require("lib.react_props").open(lines) -> winid
 --   require("lib.react_props").close() -> boolean
 
@@ -36,13 +53,28 @@ local FT_LANG = {
   typescript = "typescript",
 }
 
+-- file extension -> the tree-sitter language that can parse that file. The
+-- javascript grammar understands JSX; the typescript grammar does not, so a
+-- plain `.ts` file may not contain JSX and only `.tsx` gets the tsx grammar.
+local EXT_LANG = {
+  tsx = "tsx",
+  ts = "typescript",
+  jsx = "javascript",
+  js = "javascript",
+}
+
+-- What a relative import may name, in the order stage 2 probes it (S4).
+local IMPORT_SUFFIXES = { ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js" }
+
 local state = { win = nil, buf = nil }
 
 -- ─────────────────────────────── tree helpers ───────────────────────────────
 
---- Text of a node in its buffer.
-local function text(node, bufnr)
-  return vim.treesitter.get_node_text(node, bufnr)
+--- Text of a node in its source: a buffer number or a source string, both of
+--- which vim.treesitter.get_node_text understands. Stage 2 parses another file
+--- from a string, so every extraction helper below takes a source, not a bufnr.
+local function text(node, source)
+  return vim.treesitter.get_node_text(node, source)
 end
 
 --- Depth-first visit of every named node. `fn` returning false stops the walk.
@@ -95,13 +127,70 @@ end
 
 -- ──────────────────────────────── extraction ────────────────────────────────
 
+--- A path short enough to read in a panel header: relative to the cwd, `~`
+--- outside it.
+local function shorten_path(name)
+  local cwd = vim.fn.getcwd() .. "/"
+  if name:sub(1, #cwd) == cwd then
+    return name:sub(#cwd + 1)
+  end
+  local home = (vim.env.HOME or "") .. "/"
+  if #home > 1 and name:sub(1, #home) == home then
+    return "~" .. name:sub(#home)
+  end
+  return name
+end
+
+--- Path of the buffer, short enough to read in a panel header.
+local function display_path(bufnr)
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if name == "" then
+    return "[No Name]"
+  end
+  return shorten_path(name)
+end
+
+--- The type a value carries by itself, used when nothing is declared for it.
+local function infer_type(value)
+  if value == nil then
+    return "boolean" -- a bare attribute in JSX means true
+  end
+  local v = vim.trim(value)
+  if v == "" then
+    return "unknown"
+  end
+  local first = v:sub(1, 1)
+  if first == '"' or first == "'" or first == "`" then
+    return "string"
+  end
+  if v:match("^%-?%d+%.?%d*$") or v:match("^0[xX]%x+$") then
+    return "number"
+  end
+  if v == "true" or v == "false" then
+    return "boolean"
+  end
+  if v == "null" or v == "undefined" then
+    return "null"
+  end
+  if v:match("^%(") or v:match("^function") or v:find("=>", 1, true) then
+    return "function"
+  end
+  if v:match("^[%{%[]") then
+    return v:sub(1, 1) == "{" and "object" or "array"
+  end
+  if v:match("^<") then
+    return "element"
+  end
+  return "unknown"
+end
+
 --- Strip the braces of a jsx_expression: `{go}` -> `go`.
-local function expression_body(node, bufnr)
-  return (text(node, bufnr):gsub("^{%s*", ""):gsub("%s*}$", ""))
+local function expression_body(node, source)
+  return (text(node, source):gsub("^{%s*", ""):gsub("%s*}$", ""))
 end
 
 --- The props passed at the JSX site, in source order.
-local function usage_props(element, bufnr)
+local function usage_props(element, source)
   local props = {}
   for child in element:iter_children() do
     local kind = child:type()
@@ -120,16 +209,16 @@ local function usage_props(element, bufnr)
         local value
         if value_node then
           if value_node:type() == "jsx_expression" then
-            value = expression_body(value_node, bufnr)
+            value = expression_body(value_node, source)
           else
-            value = text(value_node, bufnr)
+            value = text(value_node, source)
           end
         end
-        props[#props + 1] = { name = text(name_node, bufnr), value = value, kind = "attribute" }
+        props[#props + 1] = { name = text(name_node, source), value = value, kind = "attribute" }
       end
     elseif kind == "jsx_expression" then
       -- a spread: `{...rest}` has no jsx_attribute wrapper
-      local body = expression_body(child, bufnr)
+      local body = expression_body(child, source)
       local spread = body:match("^%.%.%.(.*)$")
       if spread then
         props[#props + 1] = { kind = "spread", spread = vim.trim(spread) }
@@ -140,7 +229,7 @@ local function usage_props(element, bufnr)
 end
 
 --- Names bound by a destructuring pattern: `{ a, b = 1, c: alias, ...rest }`.
-local function pattern_names(pattern, bufnr)
+local function pattern_names(pattern, source)
   local names = {}
   if not pattern then
     return names
@@ -148,61 +237,91 @@ local function pattern_names(pattern, bufnr)
   for child in pattern:iter_children() do
     local kind = child:type()
     if kind == "shorthand_property_identifier_pattern" then
-      names[#names + 1] = text(child, bufnr)
+      names[#names + 1] = text(child, source)
     elseif kind == "object_assignment_pattern" then
       local left = child:field("left")[1]
       if left then
-        names[#names + 1] = text(left, bufnr)
+        names[#names + 1] = text(left, source)
       end
     elseif kind == "pair_pattern" then
       local key = child:field("key")[1]
       if key then
-        names[#names + 1] = text(key, bufnr)
+        names[#names + 1] = text(key, source)
       end
     end
   end
   return names
 end
 
---- The type name a type_annotation points at: `: Props` and `: React.FC<Props>`.
-local function annotation_type_name(annotation, bufnr)
+--- The last type name in a list of type arguments.
+--- `React.FC<Props>` and `forwardRef<Ref, Props>` both put the props type last.
+local function last_type_argument(args, source)
+  if not args then
+    return nil
+  end
+  local last
+  for arg in args:iter_children() do
+    local kind = arg:type()
+    if kind == "type_identifier" or kind == "nested_type_identifier" then
+      last = text(arg, source)
+    end
+  end
+  return last
+end
+
+--- What a type node points at: a named type, or an inline object type.
+---@return table|nil { kind = "named", name = string } | { kind = "inline", node = object_type }
+local function type_target(node, source)
+  if not node then
+    return nil
+  end
+  local kind = node:type()
+  if kind == "type_identifier" or kind == "nested_type_identifier" then
+    return { kind = "named", name = text(node, source) }
+  elseif kind == "object_type" then
+    -- an inline signature is its own declaration, with no name to look up
+    return { kind = "inline", node = node }
+  elseif kind == "generic_type" then
+    local name = last_type_argument(node:field("type_arguments")[1], source)
+    if name then
+      return { kind = "named", name = name }
+    end
+  end
+  return nil
+end
+
+--- The target of a type_annotation wrapper (`: Props`) or of a bare type node.
+local function annotation_target(annotation, source)
   if not annotation then
     return nil
   end
+  if annotation:type() ~= "type_annotation" then
+    return type_target(annotation, source)
+  end
   for child in annotation:iter_children() do
-    local kind = child:type()
-    if kind == "type_identifier" then
-      return text(child, bufnr)
-    elseif kind == "generic_type" then
-      local args = child:field("type_arguments")[1]
-      if args then
-        for arg in args:iter_children() do
-          if arg:type() == "type_identifier" then
-            return text(arg, bufnr)
-          end
-        end
-      end
+    if child:named() then
+      return type_target(child, source)
     end
   end
   return nil
 end
 
 --- Declared props of one property_signature: name, type text, optionality.
-local function declared_from_signature(signature, bufnr)
+local function declared_from_signature(signature, source)
   local out = {}
   for child in signature:iter_children() do
     local kind = child:type()
     if kind == "property_signature" then
       local name_node = child:field("name")[1]
       if name_node then
-        local name = text(name_node, bufnr)
+        local name = text(name_node, source)
         local annotation = child:field("type")[1]
-        local raw = text(child, bufnr)
+        local raw = text(child, source)
         local before_colon = raw:match("^([^:]*)") or ""
         out[#out + 1] = {
           name = name,
           -- `: string` -> `string`, keeping union and function types readable
-          type = annotation and vim.trim((text(annotation, bufnr):gsub("^:%s*", ""))) or nil,
+          type = annotation and vim.trim((text(annotation, source):gsub("^:%s*", ""))) or nil,
           optional = before_colon:find("?", 1, true) ~= nil,
         }
       end
@@ -211,14 +330,14 @@ local function declared_from_signature(signature, bufnr)
   return out
 end
 
---- The interface_body / object_type node of a same-buffer props type.
-local function find_props_type(root, type_name, bufnr)
+--- The interface_body / object_type node of a props type declared in `root`.
+local function find_props_type(root, type_name, source)
   local body
   walk(root, function(node)
     local kind = node:type()
     if kind == "interface_declaration" or kind == "type_alias_declaration" then
       local name_node = node:field("name")[1]
-      if name_node and text(name_node, bufnr) == type_name then
+      if name_node and text(name_node, source) == type_name then
         body = node:field("body")[1] or node:field("value")[1]
         if body then
           return false
@@ -230,8 +349,39 @@ local function find_props_type(root, type_name, bufnr)
   return body
 end
 
---- The component definition in this buffer, if any (S4: nothing else is read).
-local function find_definition(root, component, bufnr)
+--- The component a `forwardRef` / `memo` call wraps, plus the call's type arguments.
+--- Both are transparent wrappers: the component inside still declares the props.
+local function unwrap_wrapper(call, source)
+  local fn = call:field("function")[1]
+  if not fn then
+    return nil
+  end
+  -- match the last segment so `React.forwardRef` counts as `forwardRef`
+  local name = text(fn, source):match("([%w_$]+)$")
+  if name ~= "forwardRef" and name ~= "memo" then
+    return nil
+  end
+  local args = call:field("arguments")[1]
+  if not args then
+    return nil
+  end
+  local inner
+  walk(args, function(node)
+    local kind = node:type()
+    if kind == "arrow_function" or kind == "function_expression" then
+      inner = node
+      return false
+    end
+    return true
+  end)
+  if not inner then
+    return nil
+  end
+  return inner, call:field("type_arguments")[1]
+end
+
+--- The component declaration named `component` in `root`, if any.
+local function find_definition(root, component, source)
   local short = component:match("([%w_$]+)$") or component
   local found
   walk(root, function(node)
@@ -241,7 +391,7 @@ local function find_definition(root, component, bufnr)
     if kind == "function_declaration" then
       name_node = node:field("name")[1]
       params = node:field("parameters")[1]
-      if name_node and text(name_node, bufnr) == short then
+      if name_node and text(name_node, source) == short then
         found = { kind = "function", node = node, params = params, line = node:start() + 1 }
         return false
       end
@@ -249,14 +399,19 @@ local function find_definition(root, component, bufnr)
       name_node = node:field("name")[1]
       local value = node:field("value")[1]
       declarator_type = node:field("type")[1]
-      if name_node and value and text(name_node, bufnr) == short then
-        local value_kind = value:type()
+      if name_node and value and text(name_node, source) == short then
+        local component, type_arguments = value, nil
+        if value:type() == "call_expression" then
+          component, type_arguments = unwrap_wrapper(value, source)
+        end
+        local value_kind = component and component:type()
         if value_kind == "arrow_function" or value_kind == "function_expression" then
           found = {
             kind = value_kind == "arrow_function" and "arrow" or "function",
             node = node,
-            params = value:field("parameters")[1],
+            params = component:field("parameters")[1],
             annotation = declarator_type,
+            type_arguments = type_arguments,
             line = node:start() + 1,
           }
           return false
@@ -264,7 +419,7 @@ local function find_definition(root, component, bufnr)
       end
     elseif kind == "class_declaration" then
       name_node = node:field("name")[1]
-      if name_node and text(name_node, bufnr) == short then
+      if name_node and text(name_node, source) == short then
         found = { kind = "class", node = node, declared = {}, line = node:start() + 1 }
         return false
       end
@@ -274,15 +429,51 @@ local function find_definition(root, component, bufnr)
   return found
 end
 
+--- The component of a `export default (props: Props) => ...`, when the name the
+--- import binds says nothing about how the module declares it.
+--- Only `export default` counts: `export const X = ...` has a name to match.
+local function find_default_export(root, source)
+  local found
+  walk(root, function(node)
+    if node:type() ~= "export_statement" then
+      return true
+    end
+    local is_default = false
+    for child in node:iter_children() do
+      if not child:named() and text(child, source) == "default" then
+        is_default = true
+      end
+    end
+    if not is_default then
+      return true
+    end
+    for child in node:iter_children() do
+      local kind = child:type()
+      if kind == "arrow_function" or kind == "function_expression" then
+        found = {
+          kind = kind == "arrow_function" and "arrow" or "function",
+          node = child,
+          params = child:field("parameters")[1],
+          line = child:start() + 1,
+        }
+        return false
+      end
+    end
+    return true
+  end)
+  return found
+end
+
 --- Resolve the definition's prop signature and its declared props.
-local function describe_definition(root, definition, bufnr)
+local function describe_definition(root, definition, source)
   if definition.kind == "class" then
     return definition
   end
 
-  -- The declared type can sit on the parameter (`(p: Props)`) or, for
-  -- `const B: React.FC<Props> = ...`, on the declarator itself.
-  local annotation
+  -- The signature can sit on the parameter (`(p: Props)`, `({a}: {a: string})`),
+  -- on the declarator (`const B: React.FC<Props> = ...`) or in the wrapper's
+  -- type arguments (`forwardRef<Ref, Props>`), in that order of precedence.
+  local target
   local names = {}
   local params = definition.params
   if params then
@@ -290,30 +481,40 @@ local function describe_definition(root, definition, bufnr)
       local kind = param:type()
       if kind == "required_parameter" or kind == "optional_parameter" then
         local pattern = param:field("pattern")[1]
-        annotation = annotation or param:field("type")[1]
-        if pattern then
-          if pattern:type() == "object_pattern" then
-            vim.list_extend(names, pattern_names(pattern, bufnr))
-          elseif pattern:type() == "identifier" then
-            names[#names + 1] = text(pattern, bufnr)
-          end
+        target = annotation_target(param:field("type")[1], source)
+        -- only destructuring names props: a bare identifier is the whole props
+        -- object, so calling it a prop would invent a `props` prop
+        if pattern and pattern:type() == "object_pattern" then
+          vim.list_extend(names, pattern_names(pattern, source))
         end
         break
       elseif kind == "identifier" then
-        -- a bare arrow parameter: `(props) => ...`
-        names[#names + 1] = text(param, bufnr)
         break
       end
     end
   end
-  annotation = definition.annotation and definition.annotation:child(1) or annotation
+  target = target or annotation_target(definition.annotation, source)
+  if not target and definition.type_arguments then
+    local name = last_type_argument(definition.type_arguments, source)
+    if name then
+      target = { kind = "named", name = name }
+    end
+  end
 
-  local type_name = annotation_type_name(annotation, bufnr)
+  local type_name
   local declared = {}
-  if type_name then
-    local body = find_props_type(root, type_name, bufnr)
+  if target and target.kind == "inline" then
+    -- an inline object type is a complete signature and has no name
+    declared = declared_from_signature(target.node, source)
+  elseif target then
+    type_name = target.name
+    local body = find_props_type(root, type_name, source)
     if body then
-      declared = declared_from_signature(body, bufnr)
+      declared = declared_from_signature(body, source)
+    else
+      -- the type is named but declared in another file: say so instead of
+      -- reading that one too and calling its props ours (S4 reads one file)
+      definition.type_missing = true
     end
   end
 
@@ -324,8 +525,372 @@ local function describe_definition(root, definition, bufnr)
     end
   end
 
+  -- Where the signature came from, so the panel can label it honestly: a named
+  -- type, an inline type literal, or just the destructuring pattern.
+  local type_source
+  if target and target.kind == "inline" then
+    type_source = "inline"
+  elseif type_name then
+    type_source = "named"
+  elseif #declared > 0 then
+    type_source = "destructured"
+  end
+
   definition.type_name = type_name
+  definition.type_source = type_source
   definition.declared = declared
+  return definition
+end
+
+-- ──────────────────────── stage 2: a relative import ────────────────────────
+
+--- The names one import_clause brings into scope, each with the import kind.
+--- `import { Btn as B }` binds the local name `B` for the declared name `Btn`.
+local function import_bindings(clause, source)
+  local bindings = {}
+  for child in clause:iter_children() do
+    local kind = child:type()
+    if kind == "identifier" then
+      bindings[#bindings + 1] = { kind = "default", local_name = text(child, source) }
+    elseif kind == "namespace_import" then
+      for sub in child:iter_children() do
+        if sub:type() == "identifier" then
+          bindings[#bindings + 1] = { kind = "namespace", local_name = text(sub, source) }
+        end
+      end
+    elseif kind == "named_imports" then
+      for spec in child:iter_children() do
+        if spec:type() == "import_specifier" then
+          local name = spec:field("name")[1]
+          local alias = spec:field("alias")[1]
+          if name then
+            bindings[#bindings + 1] = {
+              kind = "named",
+              local_name = text(alias or name, source),
+              imported = text(name, source),
+            }
+          end
+        end
+      end
+    end
+  end
+  return bindings
+end
+
+--- The import that brings `component` into scope, if any.
+--- Matches the last identifier segment of the site (`<UI.Btn />` -> `Btn`) and
+--- the local name the import binds, so `import { Btn as B }` matches `<B />`.
+--- An `import type { Props }` brings a type, never a component: it cannot be
+--- the runtime value the JSX site renders, so it is not a match.
+local function find_import(root, component, source)
+  local head = component:match("^([%w_$]+)")
+  local short = component:match("([%w_$]+)$") or component
+  local found
+  walk(root, function(node)
+    if node:type() ~= "import_statement" then
+      return true
+    end
+    local specifier_node, clause
+    local type_only = false
+    for child in node:iter_children() do
+      local kind = child:type()
+      if kind == "type" then
+        type_only = true
+      elseif kind == "import_clause" then
+        clause = child
+      elseif kind == "string" then
+        specifier_node = child
+      end
+    end
+    if type_only or not clause or not specifier_node then
+      return true
+    end
+    for _, binding in ipairs(import_bindings(clause, source)) do
+      local matches
+      if binding.kind == "namespace" then
+        -- `import * as UI` is used as `UI.Btn`: the namespace is the head
+        matches = component:find(".", 1, true) ~= nil and head == binding.local_name
+      else
+        matches = short == binding.local_name
+      end
+      if matches then
+        local raw = text(specifier_node, source)
+        found = {
+          kind = binding.kind,
+          local_name = binding.local_name,
+          imported = binding.imported,
+          -- the quotes are the string literal's, not the module's path
+          specifier = raw:match('^"(.*)"$') or raw:match("^'(.*)'$") or raw,
+        }
+        return false
+      end
+    end
+    return true
+  end)
+  return found
+end
+
+--- The candidates a relative specifier may name, in the order S4 probes them.
+--- A specifier that already carries an extension is taken literally first: S4
+--- lists the extensionless forms, and `./btn.tsx` names `btn.tsx`, not
+--- `btn.tsx.tsx`.
+local function import_candidates(dir, specifier)
+  local base = vim.fs.normalize(dir .. "/" .. specifier)
+  local out = {}
+  if base:match("%.%a+$") then
+    out[1] = base
+  end
+  for _, suffix in ipairs(IMPORT_SUFFIXES) do
+    out[#out + 1] = base .. suffix
+  end
+  return out
+end
+
+--- The first candidate that exists as a file, or nil.
+local function existing_file(dir, specifier)
+  for _, candidate in ipairs(import_candidates(dir, specifier)) do
+    local stat = vim.uv.fs_stat(candidate)
+    if stat and stat.type == "file" then
+      return candidate
+    end
+  end
+  return nil
+end
+
+--- Read a file and parse it with the grammar its extension needs.
+---@return table|nil root, string|nil source_text, string|nil lang
+local function parse_file(file)
+  local lang = EXT_LANG[file:match("%.(%w+)$") or ""]
+  if not lang then
+    return nil, nil, nil, ("no tree-sitter parser for %s"):format(file)
+  end
+  local read_ok, lines = pcall(vim.fn.readfile, file)
+  if not read_ok then
+    return nil, nil, nil, ("%s could not be read"):format(file)
+  end
+  local src = table.concat(lines, "\n")
+  local parser_ok, parser = pcall(vim.treesitter.get_string_parser, src, lang)
+  if not parser_ok or not parser then
+    return nil, nil, nil, ("no tree-sitter parser available for '%s'"):format(lang)
+  end
+  local tree_ok, trees = pcall(function()
+    return parser:parse()
+  end)
+  if not tree_ok or not trees or not trees[1] then
+    return nil, nil, nil, ("%s could not be parsed as %s"):format(file, lang)
+  end
+  return trees[1]:root(), src, lang
+end
+
+--- Stage 2 of the resolution order (S4): the component declared in the file a
+--- relative import in this buffer names. Exactly one file is read: no
+--- recursion, no barrels, no path aliases.
+---@return table|nil target { root, source, definition, file, display }
+---@return string|nil reason why this stage missed
+local function resolve_imported_definition(root, component, bufnr)
+  local import = find_import(root, component, bufnr)
+  if not import then
+    return nil, ("%s is not defined in this buffer and no import brings it in"):format(component)
+  end
+  if import.specifier:sub(1, 1) ~= "." then
+    -- path aliases (`@/components/Btn`) and packages need the module resolution
+    -- only the LSP stage understands (T11)
+    return nil, ('the import "%s" is not a relative path: path aliases need the LSP stage'):format(
+      import.specifier
+    )
+  end
+  local bufname = vim.api.nvim_buf_get_name(bufnr)
+  if bufname == "" then
+    return nil, ('the relative import "%s" cannot be resolved: this buffer has no name'):format(import.specifier)
+  end
+  local file = existing_file(vim.fn.fnamemodify(bufname, ":h"), import.specifier)
+  if not file then
+    return nil, ('the import "%s" resolves to no file (tried .tsx, .ts, .jsx, .js and their /index variant)'):format(
+      import.specifier
+    )
+  end
+  local target_root, src = parse_file(file)
+  if not target_root then
+    return nil, ("%s could not be parsed as a component module"):format(shorten_path(file))
+  end
+
+  -- The declaration to look for: the name the site uses first, then the name
+  -- the import renames (`import { Btn as B }` still declares `Btn`).
+  local names = {}
+  if import.kind == "namespace" then
+    names[1] = component:match("([%w_$]+)$") or component
+  else
+    names[1] = import.local_name
+    if import.imported and import.imported ~= import.local_name then
+      names[#names + 1] = import.imported
+    end
+  end
+  local definition
+  for _, name in ipairs(names) do
+    definition = find_definition(target_root, name, src)
+    if definition then
+      break
+    end
+  end
+  if not definition and import.kind ~= "named" then
+    definition = find_default_export(target_root, src)
+  end
+  local display = shorten_path(file)
+  if not definition then
+    return nil, ("%s is not declared in %s"):format(component, display)
+  end
+  return {
+    root = target_root,
+    source = src,
+    definition = definition,
+    file = file,
+    display = display,
+  }
+end
+
+-- ────────────────────────────── stage 3: the LSP ──────────────────────────────
+
+--- The declaration a position in `root` lands on: a component, or a props
+--- `interface` / `type`. A component is looked up with `find_definition` so the
+--- shape stays the one `describe_definition` expects (params, declarator
+--- annotation, wrapper type arguments).
+local function declaration_at(root, row, col, source)
+  local node = root:named_descendant_for_range(row, col, row, col)
+  while node do
+    local kind = node:type()
+    if kind == "interface_declaration" or kind == "type_alias_declaration" then
+      local name_node = node:field("name")[1]
+      local body = node:field("body")[1] or node:field("value")[1]
+      if name_node and body then
+        -- an interface or a type alias IS the signature: its property_signature
+        -- children are the declared props, with no component to describe
+        return {
+          kind = kind == "interface_declaration" and "interface" or "type",
+          node = node,
+          line = node:start() + 1,
+          type_name = text(name_node, source),
+          type_source = "named",
+          declared = declared_from_signature(body, source),
+        }
+      end
+    elseif kind == "function_declaration" or kind == "variable_declarator" or kind == "class_declaration" then
+      local name_node = node:field("name")[1]
+      local name = name_node and text(name_node, source)
+      local found = name and find_definition(root, name, source)
+      if found then
+        return found
+      end
+    end
+    node = node:parent()
+  end
+end
+
+--- Turn one entry of a definition result into a URI and a range.
+--- Servers answer with a Location, a LocationLink or a list of either, so the
+--- shape is discovered instead of assumed; nil means "nothing usable here".
+local function location_of(entry)
+  if type(entry) ~= "table" then
+    return nil
+  end
+  if entry.uri and entry.range then
+    return entry.uri, entry.range
+  end
+  if entry.targetUri and (entry.targetSelectionRange or entry.targetRange) then
+    return entry.targetUri, entry.targetSelectionRange or entry.targetRange
+  end
+  for _, item in ipairs(entry) do
+    local uri, range = location_of(item)
+    if uri then
+      return uri, range
+    end
+  end
+end
+
+--- Stage 3 of the resolution order (S4): the `textDocument/definition` request.
+--- This is the single seam between the panel and the LSP, kept in one function
+--- so the resolution logic above does not depend on how nvim spells a sync LSP
+--- request, and so a test can stub exactly one entry point.
+---@return string|nil path absolute path of the file the definition lives in
+---@return integer|nil line 1-indexed line of the definition
+---@return integer|nil byte_col 0-indexed byte column of the definition in that line
+---@return string|nil reason why this stage missed
+function M._lsp_definition(bufnr, row, col)
+  if vim.api.nvim_buf_get_name(bufnr) == "" then
+    -- the request is addressed by URI, and an unnamed buffer has none
+    return nil, nil, nil, "this buffer has no name, so no definition request could be made"
+  end
+  local client = vim.lsp.get_clients({ bufnr = bufnr })[1]
+  if not client then
+    return nil, nil, nil, "no LSP client is attached to this buffer, so no definition request was made"
+  end
+
+  -- `vim.lsp.buf_request_sync` still exists in this build, but the per-client
+  -- `client:request_sync` is the form nvim 0.12 uses internally: it returns the
+  -- raw result for one client and needs no global handler. The protocol
+  -- position is a character offset in the client's own encoding, not a byte
+  -- column, so the cursor column is converted rather than passed along.
+  local line_text = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ""
+  local params = {
+    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+    position = { line = row, character = vim.str_utfindex(line_text, client.offset_encoding, col, false) },
+  }
+  local asked, response = pcall(function()
+    return client:request_sync("textDocument/definition", params, 1000, bufnr)
+  end)
+  local result = asked and response and not response.err and response.result
+  local uri, range = location_of(result)
+  if not uri or type(range) ~= "table" or type(range.start) ~= "table" then
+    return nil, nil, nil, "the LSP returned no definition"
+  end
+
+  local path = vim.uri_to_fname(uri)
+  path = path and path ~= "" and path or nil
+  if not path or path:match("^%a[%w+.%-]*://") then
+    -- virtual documents (`jdt://…`) have no file this feature can read
+    return nil, nil, nil, "the LSP returned a location this feature cannot read"
+  end
+
+  -- the reply's character offset is in the client's encoding: read the one
+  -- line it points at and convert it back to a byte column for tree-sitter
+  local read_ok, lines = pcall(vim.fn.readfile, path, "", range.start.line + 1)
+  local target_line = read_ok and lines and lines[#lines]
+  if not target_line then
+    return nil, nil, nil, "the LSP returned a location this feature cannot read"
+  end
+  local byte_col = vim.str_byteindex(target_line, client.offset_encoding, range.start.character, false)
+  return path, range.start.line + 1, byte_col
+end
+
+--- Read the file stage 3 named and describe the declaration at that position.
+--- One hop only: a props type declared in a third file is reported, never read.
+---@return table|nil definition, string|nil reason
+local function resolve_lsp_definition(bufnr, row, col)
+  local path, line, byte_col, miss = M._lsp_definition(bufnr, row, col)
+  if not path then
+    return nil, miss or "the LSP returned no definition"
+  end
+  local display = shorten_path(path)
+  local root, source = parse_file(path)
+  if not root then
+    return nil, ("the LSP returned %s, which this feature cannot read as a component module"):format(display)
+  end
+  local definition = declaration_at(root, line - 1, byte_col, source)
+  if not definition then
+    return nil, ("the LSP points at %s:%d, which declares no component or props type this feature can read"):format(
+      display,
+      line
+    )
+  end
+  if not definition.declared then
+    definition = describe_definition(root, definition, source)
+  end
+  if definition.type_missing then
+    return nil, ("the props type %s is not declared in %s: it comes from another file, "
+      .. "and only one hop is taken"):format(definition.type_name, display)
+  end
+  definition.origin = "lsp"
+  definition.file = path
+  definition.display_path = display
   return definition
 end
 
@@ -370,17 +935,70 @@ function M.collect(bufnr, row, col)
     component = text(name_node, bufnr),
     kind = element_kind,
     line = element:start() + 1,
+    path = display_path(bufnr),
     props = usage_props(element, bufnr),
   }
 
+  -- The resolution order of S4, in order: (1) this buffer, (2) the file a
+  -- relative import names, (3) the LSP definition request. A miss degrades to
+  -- the next stage and keeps the earlier reason, so the panel can say why the
+  -- last stages came up empty.
   local definition = find_definition(root, model.component, bufnr)
   if definition then
     model.definition = describe_definition(root, definition, bufnr)
+    model.definition.origin = "buffer"
+    model.definition.file = vim.api.nvim_buf_get_name(bufnr)
+    model.definition.display_path = model.path
     if #model.definition.declared == 0 then
       model.reason = ("no props signature found for %s in this buffer"):format(model.component)
     end
   else
-    model.reason = ("%s is not defined in this buffer"):format(model.component)
+    local target, import_reason = resolve_imported_definition(root, model.component, bufnr)
+    if not target then
+      local lsp_definition, lsp_reason = resolve_lsp_definition(bufnr, row, col)
+      if not lsp_definition then
+        model.reason = import_reason and (import_reason .. "; " .. lsp_reason) or lsp_reason
+      else
+        model.definition = lsp_definition
+        if #lsp_definition.declared == 0 then
+          model.reason = ("no props signature found for %s in %s"):format(model.component, lsp_definition.display_path)
+        end
+      end
+    else
+      local imported = describe_definition(target.root, target.definition, target.source)
+      if imported.type_missing then
+        -- naming the props type here is honest, but its props live in a file
+        -- stage 2 does not read
+        model.reason = ("the props type %s is not declared in %s: it comes from another file, "
+          .. "which needs the LSP stage"):format(imported.type_name, target.display)
+      else
+        imported.origin = "import"
+        imported.file = target.file
+        imported.display_path = target.display
+        model.definition = imported
+        if #imported.declared == 0 then
+          model.reason = ("no props signature found for %s in %s"):format(model.component, target.display)
+        end
+      end
+    end
+  end
+
+  -- Per-prop type: the declared one when the signature resolves it, the type
+  -- the value implies otherwise (S2).
+  local declared_types = {}
+  for _, declared in ipairs((model.definition or {}).declared or {}) do
+    if declared.type then
+      declared_types[declared.name] = declared.type
+    end
+  end
+  for _, prop in ipairs(model.props) do
+    if prop.kind == "spread" then
+      prop.type, prop.type_source = "spread", "inferred"
+    elseif declared_types[prop.name] then
+      prop.type, prop.type_source = declared_types[prop.name], "declared"
+    else
+      prop.type, prop.type_source = infer_type(prop.value), "inferred"
+    end
   end
 
   return model
@@ -406,7 +1024,7 @@ M.render = function(model, reason)
   end
 
   local lines = {
-    ("%s  ·  line %d  ·  %s element"):format(model.component, model.line, model.kind),
+    ("%s  ·  %s:%d  ·  %s element"):format(model.component, model.path or "[No Name]", model.line, model.kind),
   }
 
   -- USAGE ───────────────────────────────────────────────────────────────
@@ -423,7 +1041,7 @@ M.render = function(model, reason)
   if spreads > 0 then
     count = count .. (", %d spread%s"):format(spreads, spreads == 1 and "" or "s")
   end
-  lines[#lines + 1] = rule(vim.fn.strdisplaywidth(lines[1]))
+  lines[#lines + 1] = rule(math.min(vim.fn.strdisplaywidth(lines[1]), 78))
   lines[#lines + 1] = "USAGE  (" .. count .. ")"
 
   -- one shared name column, wide enough for the longest prop at this site
@@ -439,12 +1057,14 @@ M.render = function(model, reason)
     lines[#lines + 1] = "  (no props passed)"
   end
   for _, prop in ipairs(model.props or {}) do
+    local typed = "  ·  " .. (prop.type or "unknown")
     if prop.kind == "spread" then
-      lines[#lines + 1] = "  {..." .. prop.spread .. "}"
+      lines[#lines + 1] = "  {..." .. prop.spread .. "}" .. typed
     elseif prop.value == nil then
-      lines[#lines + 1] = "  " .. prop.name
+      -- no value to show: the name, then its type
+      lines[#lines + 1] = "  " .. (padded(prop.name, name_width):gsub("%s+$", "")) .. typed
     else
-      lines[#lines + 1] = "  " .. padded(prop.name, name_width) .. prop.value
+      lines[#lines + 1] = "  " .. padded(prop.name, name_width) .. prop.value .. typed
     end
   end
 
@@ -456,11 +1076,24 @@ M.render = function(model, reason)
     return lines
   end
 
-  local source = definition.type_name
-  if source then
-    lines[#lines + 1] = ("DECLARED  %s  ·  %s, line %d"):format(source, definition.kind, definition.line)
+  local label
+  if definition.type_source == "named" then
+    label = definition.type_name
+  elseif definition.type_source == "inline" then
+    label = "inline type"
   else
-    lines[#lines + 1] = ("DECLARED  destructured params  ·  %s, line %d"):format(definition.kind, definition.line)
+    label = "destructured params (untyped)"
+  end
+  if (definition.origin == "import" or definition.origin == "lsp") and definition.display_path then
+    -- a signature from another file is only useful with the file it came from
+    lines[#lines + 1] = ("DECLARED  %s  ·  %s, %s:%d"):format(
+      label,
+      definition.kind,
+      definition.display_path,
+      definition.line
+    )
+  else
+    lines[#lines + 1] = ("DECLARED  %s  ·  %s, line %d"):format(label, definition.kind, definition.line)
   end
 
   local passed = {}
@@ -503,6 +1136,11 @@ M.render = function(model, reason)
     if prop.kind ~= "spread" and not declared_names[prop.name] then
       lines[#lines + 1] = "  " .. padded("extra", 9) .. padded(prop.name, declared_width) .. "(not declared)"
     end
+  end
+
+  -- padding is only useful while something follows it
+  for i, line in ipairs(lines) do
+    lines[i] = (line:gsub("%s+$", ""))
   end
 
   return lines
@@ -586,6 +1224,59 @@ function M.open(lines)
   })
 
   return win
+end
+
+--- Jump to the line where the component under the cursor is defined (S6).
+--- A definition in this buffer moves the cursor here; a definition another stage
+--- resolved in another file opens that file and lands on the definition line.
+--- Nothing is ever forced: unsaved work and an unreadable file are reported.
+---@return boolean moved, string|nil reason
+function M.goto_definition()
+  local model, reason = M.collect()
+  if not model then
+    reason = reason or "nothing to jump to under the cursor"
+    vim.notify("React Props: " .. reason, vim.log.levels.WARN)
+    return false, reason
+  end
+  local definition = model.definition
+  if not definition then
+    reason = model.reason or ("%s is not defined in this buffer"):format(model.component)
+    vim.notify("React Props: " .. reason, vim.log.levels.WARN)
+    return false, reason
+  end
+
+  local here = vim.api.nvim_buf_get_name(0)
+  local file = definition.file
+  if definition.origin == "buffer" or not file or file == "" or file == here then
+    vim.api.nvim_win_set_cursor(0, { definition.line, 0 })
+    vim.cmd("normal! zz")
+    return true
+  end
+
+  -- `:edit` refuses to abandon unsaved work (E37) and this feature never
+  -- force-writes, so ask instead of discarding anything silently.
+  local display = definition.display_path or file
+  if vim.bo[0].modified then
+    reason = ("%s is defined in %s: save this buffer first, it has unsaved changes"):format(
+      model.component,
+      display
+    )
+    vim.notify("React Props: " .. reason, vim.log.levels.WARN)
+    return false, reason
+  end
+  local opened, err = pcall(vim.cmd, "edit " .. vim.fn.fnameescape(file))
+  if not opened then
+    reason = ("%s is defined in %s, which could not be opened: %s"):format(
+      model.component,
+      display,
+      tostring(err)
+    )
+    vim.notify("React Props: " .. reason, vim.log.levels.WARN)
+    return false, reason
+  end
+  vim.api.nvim_win_set_cursor(0, { definition.line, 0 })
+  vim.cmd("normal! zz")
+  return true
 end
 
 --- Open the panel for the JSX element under the cursor, or close it when open.
