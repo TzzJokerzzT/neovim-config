@@ -1,0 +1,171 @@
+*react_props.txt*  Props of the React component under the cursor
+
+==============================================================================
+CONTENTS                                                    *react_props*
+
+  react_props-usage       Commands and keymaps
+  react_props-output      What the panel shows
+  react_props-navigation  Jumping to the definition
+  react_props-resolution  Where the signature comes from
+  react_props-api         Lua API
+  react_props-tests       Running the specs
+
+==============================================================================
+USAGE                                                   *react_props-usage*
+
+:ReactProps             Open the floating panel for the JSX element under the
+                        cursor. Run it again to close the panel.
+
+:ReactPropsGoto         Move the cursor to where that component is defined,
+                        opening its file when it lives elsewhere. See
+                        |react_props-navigation|.
+
+Keymaps (normal mode):
+  <leader>rp            Toggle the panel.
+  <leader>rP            Go to the component definition.
+
+The panel is a viewer, not a window to live in. It never takes focus, and it
+closes itself when you leave the buffer it describes.
+
+Works on `javascriptreact` and `typescriptreact` buffers, plus `javascript`
+and `typescript`, which are parsed with the Javascript grammar.
+
+LazyVim's `editor.refactoring` extra already owns <leader>rp and <leader>rP.
+That extra is not enabled in this config; if you turn it on, remap one of the
+two pairs.
+
+==============================================================================
+OUTPUT                                                  *react_props-output*
+
+The header is the component, the buffer path with the line, and the kind of
+element:
+
+    Card  ·  src/components/Card.tsx:12  ·  self-closing element
+
+The path is shown relative to the working directory, or with `~` when the file
+lives outside it. An unsaved buffer has no path, so it reads `[No Name]`.
+
+USAGE lists every prop passed at the JSX site, in source order, with the value
+as it is written and the type of that prop:
+
+    USAGE  (2 props)
+      size         "lg"  ·  "sm" | "lg"
+      data-testid  "x"   ·  string
+
+The type is the one declared for that prop when the signature resolves,
+wherever it resolves. Otherwise it is inferred from the value that is passed:
+`string`, `number`, `boolean`, `function`, `object`, `array`, `element`,
+`null`, or `unknown` when the value is an expression whose type cannot be read
+from the text. A bare attribute such as `disabled` is a boolean, and a spread
+is reported with type `spread`.
+
+DECLARED contrasts the component's signature against the site, one row per
+declared prop, and names the file the signature came from:
+
+    DECLARED  BtnProps  ·  function, src/components/Btn.tsx:7
+      passed   size        : "sm" | "lg"
+      missing  onPress     : () => void
+      absent   tone        : string  (optional)
+      extra    data-testid (not declared)
+
+  passed    the site passes it
+  absent    declared optional, and the site does not pass it
+  missing   declared required, and the site does not pass it
+  maybe     a spread at the site could be supplying it; never claimed missing
+  extra     passed at the site, not declared by the component
+
+When the signature comes from the current buffer the header shows the line
+alone. The type text of each declared prop is shown as written, including
+unions and function types, and optionality is marked `(optional)`.
+
+When no stage produces a signature, DECLARED carries the reason instead, and
+the usage block is left alone. Nothing is guessed.
+
+==============================================================================
+NAVIGATION                                          *react_props-navigation*
+
+:ReactPropsGoto, and <leader>rP in normal mode, put the cursor on the line
+where the component under the cursor is defined, scrolled to the middle of the
+window. When the definition lives in another file, that file is opened first.
+
+It never forces anything: if the current buffer has unsaved changes that would
+be disturbed by opening a file, or the target cannot be opened, it says so
+instead of writing or discarding work. When no stage resolves the component,
+the cursor does not move and the reason is reported.
+
+==============================================================================
+RESOLUTION                                          *react_props-resolution*
+
+Resolution runs in three stages, in this order, and stops at the first one
+that produces a signature:
+
+  1  this buffer        the component declared here is always preferred
+  2  a relative import  `import { Btn } from "./btn"` is followed once: the
+                        file it names is read and parsed with Tree-sitter
+  3  the LSP            `textDocument/definition`, the only stage that
+                        understands path aliases, tsconfig paths and
+                        re-exports
+
+Stage 2 probes `<p>.tsx`, `<p>.ts`, `<p>.jsx`, `<p>.js` and their `/index`
+variants, and understands named, default, aliased and namespace imports. It
+takes exactly one hop: if the props type is imported from a third file it
+stops and says so. A specifier that is not relative is never read from disk.
+
+Stage 3 runs only when stages 1 and 2 miss, and needs an LSP client attached
+to the buffer. Nothing is shelled out at any stage.
+
+Within these stages it resolves:
+
+  function Button({ a, b }: Props) {}       function declarations
+  const Button = ({ a }: Props) => {}       arrow functions on a const
+  const Button = function (props: Props) {} function expressions
+  const Button: React.FC<Props> = (p) => {} the typing on the declarator
+  const Button = forwardRef<Ref, Props>()   forwardRef and memo wrappers
+  function Button({ a }: { a: string }) {}  an inline object type
+  function Button(props: Props) {}          a named parameter
+  class Button extends Component {}         the class itself, no signature
+
+and finds the props type through an `interface` or `type` alias in the same
+file as the declaration. Destructured parameters with no type annotation still
+yield the prop names, without types, which fall back to the inferred type.
+
+A component name inside a member expression (`<UI.Button />`) resolves by its
+last segment.
+
+==============================================================================
+API                                                       *react_props-api*
+
+require("lib.react_props").collect(bufnr, row, col)      *react_props.collect*
+    Parse the JSX element at `row`/`col` (0-indexed line and byte column;
+    both default to the cursor). Returns the model, or nil plus the reason
+    it could not be built. The model holds `component`, `kind`, `line`,
+    `path`, `props` (each with `type` and `type_source`, either "declared"
+    or "inferred"), and `definition` with its `origin` ("buffer", "import"
+    or "lsp"), `file`, `type_name`, `type_source` and `declared` props.
+
+require("lib.react_props").render(model, reason)         *react_props.render*
+    The panel body as a list of lines.
+
+require("lib.react_props").toggle()                      *react_props.toggle*
+    Open the panel for the cursor, or close it when already open.
+
+require("lib.react_props").goto_definition()    *react_props.goto_definition*
+    Move the cursor to the definition, opening its file when needed. Returns
+    true, or false plus the reason nothing was moved.
+
+require("lib.react_props").open(lines)                     *react_props.open*
+    Open the floating window over `lines`; returns the window id.
+
+require("lib.react_props").close()                        *react_props.close*
+    Close the panel if it is open.
+
+==============================================================================
+TESTS                                                   *react_props-tests*
+
+    nvim -l tests/react_props_spec.lua
+
+Runs from the config root, prints the failed checks and exits non-zero. The
+spec builds its fixtures in a scratch directory under the system temp
+directory and removes it on both exit paths.
+
+vim:tw=78:ts=8:noet:ft=help:norl:
