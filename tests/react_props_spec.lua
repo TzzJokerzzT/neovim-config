@@ -43,6 +43,15 @@ if not loaded then
   os.exit(1)
 end
 
+-- S4 stage 2 reads a real file, so the fixtures live on disk, in one scratch
+-- directory outside the repo, removed before either exit path.
+local scratch = vim.fn.tempname()
+vim.fn.mkdir(scratch, "p")
+
+local function cleanup()
+  vim.fn.delete(scratch, "rf")
+end
+
 -- ───────────────────────────── harness helpers ─────────────────────────────
 
 --- Create a scratch tsx buffer with `lines` and put the cursor at `row`/`col`
@@ -105,9 +114,33 @@ local function declared_of(model)
   return table.concat(out, " ")
 end
 
+--- ``name:type/source`` per usage prop, so both halves of the type rule show.
+local function types_of(model)
+  local out = {}
+  for _, p in ipairs(model.props or {}) do
+    local label = p.kind == "spread" and ("..." .. p.spread) or p.name
+    out[#out + 1] = ("%s:%s/%s"):format(label, tostring(p.type), tostring(p.type_source))
+  end
+  return table.concat(out, " ")
+end
+
 local function close_panel()
   mod.close()
   pcall(vim.cmd, "only")
+end
+
+--- Run `body` with the module's single LSP seam replaced by `fn`, restoring the
+--- real one afterwards even when the body fails. One seam, so nothing here
+--- reaches into the request plumbing.
+local function with_lsp_seam(fn, body)
+  local saved = mod._lsp_definition
+  mod._lsp_definition = fn
+  local ran, a, b = pcall(body)
+  mod._lsp_definition = saved
+  if not ran then
+    error(a, 0)
+  end
+  return a, b
 end
 
 -- ─────────────────────── S1/S2: usage under the cursor ───────────────────────
@@ -186,6 +219,44 @@ local DEFINITION_SRC = {
 }
 
 do
+  -- a named type, an inline type literal and plain destructuring all declare
+  -- props, but for different reasons: the header must not merge them
+  local inline = setup({
+    "function Btn({ size }: { size: string }) { return null }",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(inline, "<Btn")
+  local out = table.concat(mod.render(at_cursor(inline)), "\n")
+  ok(out:find("inline type", 1, true) ~= nil, "S2: an inline signature is labelled as an inline type", out)
+  ok(
+    out:find("destructured params", 1, true) == nil,
+    "S2: an inline signature is not called destructured params",
+    out
+  )
+  close_panel()
+end
+
+do
+  local plain = setup({
+    "function Stat({ label }) { return null }",
+    'export const A = () => <Stat label="x" />',
+  })
+  at(plain, "<Stat")
+  local lines = mod.render(at_cursor(plain))
+  local out = table.concat(lines, "\n")
+  ok(out:find("destructured", 1, true) ~= nil, "S2: untyped destructuring is labelled as destructured", out)
+  ok(out:find("inline type", 1, true) == nil, "S2: untyped destructuring is not called an inline type", out)
+  local trailing = false
+  for _, line in ipairs(lines) do
+    if line:find("%s$") then
+      trailing = true
+    end
+  end
+  ok(not trailing, "S2: no rendered line ends in whitespace just because it was padded")
+  close_panel()
+end
+
+do
   local buf = setup(DEFINITION_SRC)
   at(buf, "<Button")
   local model = at_cursor(buf)
@@ -240,6 +311,118 @@ do
 end
 
 do
+  -- an inline object type on the parameter is the whole signature, so props that
+  -- are declared but never destructured still show up
+  local buf = setup({
+    "function Btn({ size }: { size: string; count?: number }) {",
+    "  return null",
+    "}",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S2: an inline object type on the parameter resolves")
+  if model and model.definition then
+    eq(model.definition.type_name, nil, "S2: an inline object type has no name to report")
+    eq(declared_of(model), "size!:string count?:number", "S2: an inline object type declares every prop")
+    eq(types_of(model), "size:string/declared", "S2: an inline object type gives the usage its type")
+  end
+  close_panel()
+end
+
+do
+  -- React.FC<Props> on the declarator is the signature for this component
+  local buf = setup({
+    "interface Props { size: string }",
+    "const Btn: React.FC<Props> = (props) => null",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S2: React.FC<Props> on the declarator resolves")
+  if model and model.definition then
+    eq(model.definition.type_name, "Props", "S2: the declarator annotation names the props type")
+    eq(declared_of(model), "size!:string", "S2: the declarator annotation declares the props")
+    eq(types_of(model), "size:string/declared", "S2: the declarator annotation types the usage")
+  end
+  close_panel()
+end
+
+do
+  -- forwardRef<Ref, Props>: the LAST type argument is the props type
+  local buf = setup({
+    "interface Props { size: string; onPress: () => void }",
+    "const Btn = forwardRef<HTMLButtonElement, Props>((props, ref) => null)",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S2: a forwardRef component resolves")
+  if model and model.definition then
+    eq(model.definition.type_name, "Props", "S2: forwardRef takes its props type from the last type argument")
+    eq(declared_of(model), "size!:string onPress!:() => void", "S2: forwardRef declares the props of Props")
+  end
+  close_panel()
+end
+
+do
+  -- memo(...) wraps the component: the arrow inside the call is the component
+  local buf = setup({
+    "interface Props { size: string }",
+    "const Btn = memo((props: Props) => null)",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S2: a memo-wrapped component resolves")
+  if model and model.definition then
+    eq(declared_of(model), "size!:string", "S2: memo is unwrapped to the component inside it")
+  end
+  close_panel()
+end
+
+do
+  -- a bare parameter is the props object, not a prop called `props`
+  local buf = setup({
+    "function Btn(props) {",
+    "  return null",
+    "}",
+    "export const A = () => <Btn size=\"lg\" />",
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S2: a component with a bare parameter still resolves")
+  if model then
+    eq(declared_of(model), "", "S2: a bare parameter declares no props")
+    ok(
+      type(model.reason) == "string" and #model.reason > 0,
+      "S2: with no signature the model explains why nothing is declared",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- an inline type on a bare parameter must not smuggle `props` in as a prop
+  local buf = setup({
+    "function Btn(props: { size: string }) {",
+    "  return null",
+    "}",
+    'export const A = () => <Btn size="lg" />',
+  })
+  at(buf, "<Btn")
+  local model = at_cursor(buf)
+  local named = {}
+  for _, d in ipairs((model and model.definition or {}).declared or {}) do
+    named[d.name] = true
+  end
+  ok(not named.props, "S2: a bare `props` parameter never becomes a declared prop", declared_of(model))
+  eq(declared_of(model), "size!:string", "S2: only the inline signature contributes declared props")
+  close_panel()
+end
+
+do
   -- S4: imported, not defined here -> honest miss, no file following
   local buf = setup({
     'import { Button } from "./button"',
@@ -251,9 +434,10 @@ do
   ok(model ~= nil, "S4: usage still works for a component defined elsewhere")
   if model then
     ok(model.definition == nil, "S4: no definition is fabricated for an imported component")
+    -- the buffer has no name, so stage 2 cannot even try the relative import
     ok(
-      type(model.reason) == "string" and model.reason:find("buffer", 1, true) ~= nil,
-      "S4: the reason says the definition is not in this buffer",
+      type(model.reason) == "string" and model.reason:find("./button", 1, true) ~= nil,
+      "S4: the reason names the import it could not follow",
       tostring(model.reason)
     )
   end
@@ -261,25 +445,29 @@ do
 end
 
 do
-  -- S4: never reach for the LSP or a shell while collecting
+  -- S4.1: the buffer wins, so the LSP is never asked, and nothing shells out
   local buf = setup({
     "interface BProps { size: string }",
     "function Button(props: BProps) { return null }",
     "export const A = () => <Button size=\"lg\" />",
   })
   at(buf, "<Button")
-  local saved_lsp, saved_system = vim.lsp.buf_request_all, vim.fn.system
-  vim.lsp.buf_request_all = function()
-    error("S4 violated: collect called vim.lsp.buf_request_all")
-  end
+  local saved_system = vim.fn.system
   vim.fn.system = function()
     error("S4 violated: collect shelled out")
   end
-  local model, reason = at_cursor(buf)
-  vim.lsp.buf_request_all, vim.fn.system = saved_lsp, saved_system
-  ok(model ~= nil, "S4: collect stays inside the buffer (no LSP, no shell)", tostring(reason))
-  if model and model.definition then
-    eq(model.definition.type_name, "BProps", "S4: a parameter annotation resolves without the LSP")
+  local ran, model = pcall(function()
+    return with_lsp_seam(function()
+      error("S4.1 violated: the LSP was asked although this buffer declares the component")
+    end, function()
+      return at_cursor(buf)
+    end)
+  end)
+  vim.fn.system = saved_system
+  ok(ran, "S4.1: a definition in this buffer never consults the LSP", tostring(model))
+  if ran and model then
+    eq(model.definition and model.definition.origin, "buffer", "S4.1: the definition still comes from the buffer")
+    eq(model.definition and model.definition.type_name, "BProps", "S4.1: its signature still resolves")
   end
   close_panel()
 end
@@ -324,8 +512,8 @@ do
   local model = at_cursor(buf)
   local out = table.concat(mod.render(model), "\n")
   ok(
-    out:find("not defined in this buffer", 1, true) ~= nil,
-    "S5: the panel says the definition is not in this buffer instead of showing an empty frame",
+    out:find("DECLARED", 1, true) ~= nil and out:find("./button", 1, true) ~= nil,
+    "S5: the panel says why the definition did not resolve instead of showing an empty frame",
     out
   )
   ok(out:find("size", 1, true) ~= nil, "S5: usage is still shown for an unresolved component", out)
@@ -502,9 +690,559 @@ do
   close_panel()
 end
 
+-- ─────────────── S2: per-prop type and the buffer path ───────────────
+
+do
+  -- nothing is declared here, so every type comes from the value itself
+  local buf = setup({
+    '<C s="x" n={42} b={false} f={(a) => a} o={{a: 1}} arr={[1, 2]} u={someVar} c={true} />',
+  })
+  at(buf, "<C ")
+  local model = at_cursor(buf)
+  eq(
+    types_of(model),
+    "s:string/inferred n:number/inferred b:boolean/inferred f:function/inferred o:object/inferred "
+      .. "arr:array/inferred u:unknown/inferred c:boolean/inferred",
+    "S2: the type of every passed prop is inferred from its value when nothing is declared"
+  )
+  close_panel()
+end
+
+do
+  -- a declared type wins over the inferred one, prop by prop
+  local buf = setup({
+    "interface P {",
+    '  s?: "a" | "b"',
+    "  n: number",
+    "}",
+    "function C(props: P) { return null }",
+    'export const A = () => <C s="a" n={1} z="q" />',
+  })
+  at(buf, "<C ")
+  local model = at_cursor(buf)
+  eq(
+    types_of(model),
+    's:"a" | "b"/declared n:number/declared z:string/inferred',
+    "S2: declared types are used when they exist and inference fills the rest"
+  )
+  close_panel()
+end
+
+do
+  -- a spread has no single type, and shorthand means boolean true
+  local buf = setup({ "export const A = () => <C {...rest} disabled />" })
+  at(buf, "<C ")
+  local model = at_cursor(buf)
+  eq(types_of(model), "...rest:spread/inferred disabled:boolean/inferred", "S2: spread and shorthand types")
+  close_panel()
+end
+
+do
+  -- the header names the file, relative to the working directory
+  local buf = setup({ "export const A = () => <B />" })
+  vim.api.nvim_buf_set_name(buf, vim.fn.getcwd() .. "/src/components/B.tsx")
+  at(buf, "<B")
+  local out = table.concat(mod.render(at_cursor(buf)), "\n")
+  ok(
+    out:find("src/components/B.tsx:1", 1, true) ~= nil,
+    "S2: the header shows the buffer path with the line",
+    out
+  )
+  close_panel()
+end
+
+do
+  -- an unnamed buffer has no path to show, and the panel says so
+  local buf = setup({ "export const A = () => <B />" })
+  at(buf, "<B")
+  local model = at_cursor(buf)
+  eq(model.path, "[No Name]", "S2: an unnamed buffer reports [No Name] instead of an empty path")
+  local out = table.concat(mod.render(model), "\n")
+  ok(out:find("[No Name]", 1, true) ~= nil, "S2: the header shows [No Name]", out)
+  close_panel()
+end
+
+-- ──────────── S6: navigating to the definition in this buffer ────────────
+
+do
+  local buf = setup(DEFINITION_SRC)
+  at(buf, "<Button")
+  pcall(vim.cmd, "runtime plugin/react_props.lua")
+  vim.cmd("ReactPropsGoto")
+  eq(vim.api.nvim_win_get_cursor(0)[1], 7, "S6: :ReactPropsGoto jumps to the line where the component is defined")
+  eq(vim.api.nvim_win_get_cursor(0)[2], 0, "S6: it lands at the start of the definition line")
+  close_panel()
+end
+
+do
+  -- imported component: S4 keeps us in the buffer, so there is nothing to jump to
+  local buf = setup({ 'import { B } from "./b"', "export const A = () => <B />" })
+  at(buf, "<B")
+  local before = vim.api.nvim_win_get_cursor(0)
+  local notified = {}
+  local saved = vim.notify
+  vim.notify = function(msg)
+    notified[#notified + 1] = msg
+  end
+  pcall(vim.cmd, "runtime plugin/react_props.lua")
+  vim.cmd("ReactPropsGoto")
+  vim.notify = saved
+  eq(vim.api.nvim_win_get_cursor(0)[1], before[1], "S6: with no definition in the buffer the cursor does not move")
+  ok(
+    #notified > 0 and tostring(notified[1]):find('import "./b"', 1, true) ~= nil,
+    "S6: and it reports why instead of failing silently",
+    tostring(notified[1])
+  )
+  close_panel()
+end
+
+do
+  -- off a JSX element: still no movement, still an explanation
+  local buf = setup({ "local x = 1" })
+  vim.bo[buf].filetype = "typescriptreact"
+  vim.api.nvim_win_set_cursor(0, { 1, 2 })
+  local notified = {}
+  local saved = vim.notify
+  vim.notify = function(msg)
+    notified[#notified + 1] = msg
+  end
+  pcall(vim.cmd, "runtime plugin/react_props.lua")
+  vim.cmd("ReactPropsGoto")
+  vim.notify = saved
+  eq(vim.api.nvim_win_get_cursor(0)[1], 1, "S6: off a JSX element the cursor does not move")
+  ok(#notified > 0, "S6: off a JSX element it reports why", tostring(notified[1]))
+  close_panel()
+end
+
+-- ────────── S4 stage 2: the component behind a relative import ──────────
+
+--- A real file in the scratch directory, so resolution hits the filesystem.
+local function write_fixture(name, lines)
+  local path = scratch .. "/" .. name
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+  vim.fn.writefile(lines, path)
+  return path
+end
+
+--- A tsx buffer named inside the scratch directory, cursor on `needle`.
+local function site(name, lines, needle)
+  local buf = setup(lines)
+  vim.api.nvim_buf_set_name(buf, scratch .. "/" .. name)
+  at(buf, needle)
+  return buf
+end
+
+do
+  -- S4.2 · named import: the interface and the component live in the target
+  local target = write_fixture("btn.tsx", {
+    "interface BtnProps {",
+    "  size: string",
+    '  tone?: "warm" | "cool"',
+    "}",
+    "",
+    "export function Btn({ size }: BtnProps) {",
+    "  return null",
+    "}",
+  })
+  local buf = site("named.tsx", {
+    'import { Btn } from "./btn.tsx"',
+    "",
+    'export const A = () => <Btn size="lg" tone="warm" />',
+  }, "<Btn")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S4.2: collect returns a model for an imported component")
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.2: the definition behind a named import resolves", tostring(model and model.reason))
+  if definition then
+    eq(definition.origin, "import", "S4.2: the definition says it came from an import")
+    eq(definition.file, target, "S4.2: the definition carries the absolute path of the target file")
+    eq(definition.type_name, "BtnProps", "S4.2: the props type is the one declared in the target file")
+    eq(declared_of(model), 'size!:string tone?:"warm" | "cool"', "S4.2: the declared props come from that interface")
+    eq(types_of(model), 'size:string/declared tone:"warm" | "cool"/declared', "S4.2: every prop type is declared")
+    local out = table.concat(mod.render(model), "\n")
+    ok(
+      out:find("btn.tsx:6", 1, true) ~= nil,
+      "S4.2: the DECLARED header names the target file and its line",
+      out
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · default import: there is no name to match, the export says it
+  local target = write_fixture("card.tsx", {
+    "interface CardProps {",
+    "  title: string",
+    "}",
+    "",
+    "export default (props: CardProps) => null",
+  })
+  local buf = site("default.tsx", {
+    'import Card from "./card"',
+    'export const A = () => <Card title="hi" />',
+  }, "<Card")
+  local model = at_cursor(buf)
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.2: a default import resolves", tostring(model and model.reason))
+  if definition then
+    eq(definition.file, target, "S4.2: the default import resolves to the target file")
+    eq(definition.line, 5, "S4.2: the unnamed default export is accepted as the component")
+    eq(declared_of(model), "title!:string", "S4.2: the default export's annotation declares the props")
+    eq(types_of(model), "title:string/declared", "S4.2: the default import types the usage")
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · a specifier without an extension resolves to the .tsx candidate
+  local target = write_fixture("widget.tsx", {
+    "interface WidgetProps { id: string }",
+    "export function Widget(props: WidgetProps) { return null }",
+  })
+  local buf = site("extless.tsx", {
+    'import { Widget } from "./widget"',
+    'export const A = () => <Widget id="x" />',
+  }, "<Widget")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S4.2: an extensionless specifier resolves", tostring(model and model.reason))
+  if model and model.definition then
+    eq(model.definition.file, target, "S4.2: ./widget resolves to widget.tsx")
+    eq(declared_of(model), "id!:string", "S4.2: the extensionless target declares the props")
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · a directory specifier resolves to its index file
+  local target = write_fixture("panel/index.tsx", {
+    "interface PanelProps { open?: boolean }",
+    "export function Panel(props: PanelProps) { return null }",
+  })
+  local buf = site("directory.tsx", {
+    'import { Panel } from "./panel"',
+    'export const A = () => <Panel open />',
+  }, "<Panel")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S4.2: a directory specifier resolves", tostring(model and model.reason))
+  if model and model.definition then
+    eq(model.definition.file, target, "S4.2: ./panel resolves to panel/index.tsx")
+    eq(declared_of(model), "open?:boolean", "S4.2: the index file declares the props")
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · an aliased import: the site says B, the file declares Tag
+  local target = write_fixture("tag.tsx", {
+    "interface TagProps { label: string }",
+    "export function Tag(props: TagProps) { return null }",
+  })
+  local buf = site("alias.tsx", {
+    'import { Tag as T } from "./tag"',
+    'export const A = () => <T label="x" />',
+  }, "<T ")
+  local model = at_cursor(buf)
+  ok(model and model.definition ~= nil, "S4.2: an aliased import resolves", tostring(model and model.reason))
+  if model and model.definition then
+    eq(model.definition.file, target, "S4.2: the alias resolves to the file it names")
+    eq(declared_of(model), "label!:string", "S4.2: the declared name behind the alias is matched")
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · a specifier that names no file on disk
+  local buf = site("missing.tsx", {
+    'import { Ghost } from "./ghost"',
+    "export const A = () => <Ghost />",
+  }, "<Ghost")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S4.2: a specifier that resolves to no file still yields usage")
+  if model then
+    ok(model.definition == nil, "S4.2: no definition is invented when the file is missing")
+    eq(declared_of(model), "", "S4.2: no props are invented when the file is missing")
+    ok(
+      type(model.reason) == "string" and model.reason:find('import "./ghost"', 1, true) ~= nil,
+      "S4.2: the reason names the specifier that resolved to no file",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · a path alias is stage 3's job, and the panel says so
+  local buf = site("aliaspath.tsx", {
+    'import { Btn } from "@/components/Btn"',
+    "export const A = () => <Btn />",
+  }, "<Btn")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S4.2: a non-relative import still yields usage")
+  if model then
+    ok(model.definition == nil, "S4.2: a non-relative specifier is not resolved here")
+    ok(
+      type(model.reason) == "string"
+        and model.reason:find("@/components/Btn", 1, true) ~= nil
+        and model.reason:find("LSP", 1, true) ~= nil,
+      "S4.2: the reason names the specifier and says aliases need the LSP stage",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.2 · the component is there, but its props type comes from a third file
+  write_fixture("card-types.ts", { "export interface CardProps { title: string }" })
+  write_fixture("panel-card.tsx", {
+    'import type { CardProps } from "./card-types"',
+    "",
+    "export function Card({ title }: CardProps) {",
+    "  return null",
+    "}",
+  })
+  local buf = site("third.tsx", {
+    'import { Card } from "./panel-card"',
+    'export const A = () => <Card title="hi" />',
+  }, "<Card")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S4.2: a props type declared in a third file still yields usage")
+  if model then
+    ok(
+      model.definition == nil,
+      "S4.2: a props type imported from a third file is not chased",
+      tostring(model.definition)
+    )
+    eq(declared_of(model), "", "S4.2: no props are invented from the destructuring in that case")
+    eq(types_of(model), "title:string/inferred", "S4.2: every prop type falls back to inference")
+    ok(
+      type(model.reason) == "string"
+        and model.reason:find("CardProps", 1, true) ~= nil
+        and model.reason:find("panel-card.tsx", 1, true) ~= nil,
+      "S4.2: the reason says the type is not declared in the file it found",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.1 · the buffer wins, and its header keeps its exact wording
+  local buf = setup(DEFINITION_SRC)
+  at(buf, "<Button")
+  local model = at_cursor(buf)
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.1: a same-buffer definition still resolves first")
+  if definition then
+    eq(definition.origin, "buffer", "S4.1: the definition says it came from this buffer")
+    local declared_line
+    for _, line in ipairs(mod.render(model)) do
+      if line:match("^DECLARED") then
+        declared_line = line
+      end
+    end
+    eq(
+      declared_line,
+      "DECLARED  ButtonProps  ·  function, line 7",
+      "S4.1: a same-buffer header keeps its wording and line"
+    )
+  end
+  close_panel()
+end
+
+-- ────────────────── S4 stage 3: the LSP definition fallback ──────────────────
+
+-- Written once, because stage 3 lands on a component in one check and on the
+-- props interface in the next; both must describe the same declaration.
+local stage3 = write_fixture("stage3.tsx", {
+  "interface FancyProps {",
+  "  tone?: string",
+  "  label: string",
+  "}",
+  "",
+  "export function Fancy({ label }: FancyProps) {",
+  "  return null",
+  "}",
+})
+
+do
+  -- S4.3 · the reply points at the component declaration itself
+  local buf = site("lsp-component.tsx", {
+    'export const A = () => <Fancy label="hi" tone="warm" />',
+  }, "<Fancy")
+  local model = with_lsp_seam(function()
+    return stage3, 6, 16
+  end, function()
+    return at_cursor(buf)
+  end)
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.3: the definition the LSP points at resolves", tostring(model and model.reason))
+  if definition then
+    eq(definition.origin, "lsp", "S4.3: the definition says it came from the LSP")
+    eq(definition.file, stage3, "S4.3: the definition carries the absolute path of the LSP target")
+    eq(definition.kind, "function", "S4.3: the kind of the declaration at that position")
+    eq(declared_of(model), "tone?:string label!:string", "S4.3: the declared props come from that file")
+    eq(types_of(model), "label:string/declared tone:string/declared", "S4.3: the usage is typed by the declaration")
+    local out = table.concat(mod.render(model), "\n")
+    ok(out:find("stage3.tsx:6", 1, true) ~= nil, "S4.3: the DECLARED header names the LSP target and line", out)
+    ok(out:find("FancyProps", 1, true) ~= nil, "S4.3: the header keeps the props type name", out)
+  end
+  close_panel()
+end
+
+do
+  -- S4.3 · the reply points at the props interface instead of the component
+  local buf = site("lsp-interface.tsx", {
+    'export const A = () => <Fancy label="hi" />',
+  }, "<Fancy")
+  local model = with_lsp_seam(function()
+    return stage3, 1, 10
+  end, function()
+    return at_cursor(buf)
+  end)
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.3: an interface at the target position resolves", tostring(model and model.reason))
+  if definition then
+    eq(definition.origin, "lsp", "S4.3: an interface target still reports the LSP origin")
+    eq(definition.kind, "interface", "S4.3: the declaration at that position is an interface")
+    eq(declared_of(model), "tone?:string label!:string", "S4.3: the interface's property signatures are the props")
+    local out = table.concat(mod.render(model), "\n")
+    ok(out:find("stage3.tsx:1", 1, true) ~= nil, "S4.3: the header names the interface line", out)
+  end
+  close_panel()
+end
+
+do
+  -- S4.3 · no LSP client: the real seam, and the panel says so
+  local buf = site("lsp-noclient.tsx", {
+    'import { Btn } from "@/components/Btn"',
+    "export const A = () => <Btn />",
+  }, "<Btn")
+  local model = at_cursor(buf)
+  ok(model ~= nil, "S4.3: usage still works when no LSP client is attached")
+  if model then
+    ok(model.definition == nil, "S4.3: no definition is invented without an LSP client")
+    eq(declared_of(model), "", "S4.3: no props are invented without an LSP client")
+    ok(
+      type(model.reason) == "string" and model.reason:find("no LSP client is attached", 1, true) ~= nil,
+      "S4.3: the reason names the LSP that could not be asked",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.3 · the LSP answered, but with nothing
+  local buf = site("lsp-nothing.tsx", {
+    'import { Btn } from "@/components/Btn"',
+    "export const A = () => <Btn />",
+  }, "<Btn")
+  local model = with_lsp_seam(function()
+    return nil, nil, nil, "the LSP returned no definition"
+  end, function()
+    return at_cursor(buf)
+  end)
+  ok(model ~= nil, "S4.3: an empty LSP answer still yields usage")
+  if model then
+    ok(model.definition == nil, "S4.3: an empty LSP answer yields no definition")
+    eq(declared_of(model), "", "S4.3: an empty LSP answer yields no props")
+    ok(
+      type(model.reason) == "string" and model.reason:find("the LSP returned no definition", 1, true) ~= nil,
+      "S4.3: the reason says the LSP returned nothing",
+      tostring(model.reason)
+    )
+  end
+  close_panel()
+end
+
+do
+  -- S4.3 · the real seam against an in-process server: the request carries the
+  -- cursor's line and a UTF-16 character offset, and the reply is read back
+  local target = write_fixture("lsp-target.tsx", {
+    "interface ServerProps { label: string }",
+    "export function Server(props: ServerProps) { return null }",
+  })
+  local seen
+  local buf = site("lsp-real.tsx", {
+    'export const A = () => <Server label="hi" />',
+  }, "<Server")
+  local function cmd_fn(dispatchers)
+    local closing, request_id = false, 0
+    local srv = {}
+    function srv.request(method, params, callback)
+      if method == "initialize" then
+        callback(nil, { capabilities = { definitionProvider = true } })
+      elseif method == "shutdown" then
+        closing = true
+        callback(nil, nil)
+      elseif method == "textDocument/definition" then
+        seen = params
+        callback(nil, { {
+          uri = vim.uri_from_fname(target),
+          range = { start = { line = 1, character = 16 }, ["end"] = { line = 1, character = 22 } },
+        } })
+      end
+      request_id = request_id + 1
+      return true, request_id
+    end
+    function srv.notify(method)
+      if method == "exit" then
+        dispatchers.on_exit(0, 15)
+      end
+    end
+    function srv.is_closing()
+      return closing
+    end
+    function srv.terminate()
+      closing = true
+    end
+    return srv
+  end
+  local client_id = vim.lsp.start({ name = "react-props-spec", cmd = cmd_fn, root_dir = scratch }, { attach = true })
+  local client = vim.lsp.get_client_by_id(client_id)
+  vim.wait(2000, function()
+    return client ~= nil and client.initialized
+  end, 10)
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local model = at_cursor(buf)
+  local definition = model and model.definition
+  ok(definition ~= nil, "S4.3: a real LSP reply resolves the definition", tostring(model and model.reason))
+  eq(seen and seen.position.line, cursor[1] - 1, "S4.3: the request carries the cursor's 0-indexed line")
+  eq(seen and seen.position.character, cursor[2], "S4.3: the request carries the cursor's character offset")
+  if definition then
+    eq(definition.origin, "lsp", "S4.3: a real LSP reply reports the LSP origin")
+    eq(definition.file, target, "S4.3: the reply's URI becomes the target path")
+    eq(declared_of(model), "label!:string", "S4.3: the declaration behind the URI declares the props")
+    local out = table.concat(mod.render(model), "\n")
+    ok(out:find("lsp-target.tsx:2", 1, true) ~= nil, "S4.3: the header names the file the LSP answered with", out)
+  end
+  close_panel()
+end
+
+-- ──────────── S6: opening the file the definition lives in ────────────
+
+do
+  -- S6 · stage 3 resolved it elsewhere: open that file and land on the line
+  local buf = site("lsp-goto.tsx", {
+    'export const A = () => <Fancy label="hi" />',
+  }, "<Fancy")
+  pcall(vim.cmd, "runtime plugin/react_props.lua")
+  with_lsp_seam(function()
+    return stage3, 6, 16
+  end, function()
+    vim.cmd("ReactPropsGoto")
+  end)
+  eq(vim.api.nvim_buf_get_name(0), stage3, "S6: :ReactPropsGoto opens the file the definition lives in")
+  eq(vim.api.nvim_win_get_cursor(0)[1], 6, "S6: and lands on the definition line")
+  close_panel()
+end
+
 -- ─────────────────────────────── report ───────────────────────────────
 
 if #failures > 0 then
+  cleanup()
   for _, f in ipairs(failures) do
     print("✗ " .. f)
   end
@@ -512,5 +1250,6 @@ if #failures > 0 then
   os.exit(1)
 end
 
+cleanup()
 print(("all %d checks passed"):format(total))
 os.exit(0)
