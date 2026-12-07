@@ -176,4 +176,22 @@ h.eq(require("projects.session").exists({ path = repo }), false, ":ProjectSessio
 
 h.eq(vim.fn.exists(":ProjectsSelect"), 0, "no stray command is defined")
 
+-- ── the lazy spec of this configuration ────────────────────────────────────
+h.section("lazy spec")
+local config_root = vim.fn.stdpath("config")
+local spec_path = config_root .. "/lua/plugins/projects.lua"
+if vim.fn.filereadable(spec_path) == 1 then
+  local chunk = assert(loadfile(spec_path))
+  local specs = chunk()
+  local entry = specs[1]
+  h.eq(entry.lazy, true, "the plugin spec is lazy")
+  h.eq(entry.name, "projects", "the plugin spec has a stable name")
+  h.ok(type(entry.cmd) == "table" and #entry.cmd > 0, "the plugin spec declares the commands")
+  h.eq(entry.dir, config_root .. "/projects", "the plugin spec points at the plugin root")
+  h.eq(vim.fn.isdirectory(entry.dir), 1, "the plugin root exists")
+  h.ok(type(entry.keys) == "table" and #entry.keys > 0, "the plugin spec declares keys")
+else
+  h.ok(true, "no lazy spec relative to this plugin (standalone checkout)")
+end
+
 h.finish()
