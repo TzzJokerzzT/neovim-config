@@ -142,7 +142,12 @@ local function fzf_preview_command()
   for _, name in ipairs(preview.readme_names or { "README.md" }) do
     parts[#parts + 1] = string.format('f="$p/%s"; if [ -f \"$f\" ]; then head -n %d \"$f\"; exit 0; fi', name, limit)
   end
-  parts[#parts + 1] = string.format('ls -A \"$p\" 2>/dev/null | head -n %d', limit)
+  local depth = preview.tree_depth or 2
+  parts[#parts + 1] = string.format(
+    'find "$p" -mindepth 1 -maxdepth %d -not -path "*/.*" -not -path "*/node_modules/*" 2>/dev/null | head -n %d',
+    depth,
+    limit
+  )
   return table.concat(parts, "; ")
 end
 

@@ -128,8 +128,16 @@ function Store:save()
     self.save_error = string.format("cannot create the temporary file %s: %s", tmp, tostring(open_error))
     return false
   end
-  local written, write_error = vim.uv.fs_write(fd, encoded, 0)
-  if not written then
+  local offset, write_error = 0, nil
+  while offset < #encoded do
+    local written, err = vim.uv.fs_write(fd, encoded:sub(offset + 1), offset)
+    if not written or written <= 0 then
+      write_error = err or "short write"
+      break
+    end
+    offset = offset + written
+  end
+  if offset < #encoded then
     pcall(vim.uv.fs_close, fd)
     os.remove(tmp)
     self.save_error = string.format("cannot write the temporary file %s: %s", tmp, tostring(write_error))

@@ -105,8 +105,11 @@ function M.run(paths, opts)
     store:upsert(path, opts.names and opts.names[path] or nil)
   end
   if opts.save ~= false then
-    store:save()
+    require("projects.store").persist(store)
   end
+  pcall(require("projects.ui.rows").prefetch, vim.tbl_map(function(path)
+    return { path = path }
+  end, projects))
   return { added = added, projects = projects }
 end
 

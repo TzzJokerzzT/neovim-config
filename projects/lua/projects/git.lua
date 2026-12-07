@@ -84,10 +84,13 @@ end
 
 local function remember(path, value, callback)
   inflight[path] = nil
+  local cached = store(path, value)
+  -- The cache must be readable before the callback runs: the callback is what
+  -- re-renders the selector, and it has to see this project's decoration.
   if callback then
-    callback(value)
+    callback(cached)
   end
-  return store(path, value)
+  return cached
 end
 
 local function status_argv(root)

@@ -93,17 +93,18 @@ function M.render(handle)
     return
   end
   local lines = {}
+  local rows = require("projects.ui.rows")
   local render_row = config().design.rows
+  local marks = config().design.separators or { cursor = "> ", blank = "  ", field = " " }
   for index, entry in ipairs(handle.filtered) do
     local selected = index == handle.index
-    local text
     if type(render_row) == "function" then
       local ok, produced = pcall(render_row, entry, row_context(handle, entry))
-      text = ok and tostring(produced) or require("projects.ui.rows").format(entry, row_context(handle, entry))
+      local text = ok and tostring(produced) or rows.format(entry, row_context(handle, entry))
+      lines[#lines + 1] = (selected and marks.cursor or marks.blank) .. text
     else
-      text = require("projects.ui.rows").format(entry, row_context(handle, entry))
+      lines[#lines + 1] = rows.cursor_line(entry, row_context(handle, entry), selected)
     end
-    lines[#lines + 1] = (selected and "> " or "  ") .. text
   end
   if #lines == 0 then
     lines = { "  (no projects)" }

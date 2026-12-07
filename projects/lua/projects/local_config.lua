@@ -201,7 +201,7 @@ function M.apply(entry, opts)
   if persist and result.lua then
     store:set_trust(entry.path, result.hash)
     if opts.save ~= false then
-      store:save()
+      require("projects.store").persist(store)
     end
   end
   return result
