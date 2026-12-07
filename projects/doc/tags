@@ -12,6 +12,7 @@
 :Projects	projects.txt	/*:Projects*
 ProjectsEnter	projects.txt	/*ProjectsEnter*
 ProjectsLeave	projects.txt	/*ProjectsLeave*
+before	projects.txt	/*before*
 projects-api	projects.txt	/*projects-api*
 projects-commands	projects.txt	/*projects-commands*
 projects-contents	projects.txt	/*projects-contents*

@@ -18,7 +18,9 @@ A project manager for Neovim with no mandatory dependency.
   exit, replayed on entry.
 - **Local config** (`.project.json`, `.nvim.lua`): data is read freely; code
   runs only after an explicit trust decision tied to the file hash.
-- **Tasks**, **git decoration**, **monorepo workspaces**, **ssh remotes**,
+- **Tasks**, **git decoration** (cached, so rows never block on a process),
+  **monorepo workspaces**, **ssh remotes** (commands run through ssh, never a
+  local shell),
   **notes/TODOs**, **pinned files**, a **statusline component** and
   **`:checkhealth projects`**.
 
@@ -78,8 +80,9 @@ option, the trust model, the remote/ssh quoting, the Lua API and the events
 ./tests/run.sh
 ```
 
-Five headless spec files (306 assertions) assert through the public interface:
+Five headless spec files (312 assertions) assert through the public interface:
 config validation, root detection and workspaces, the atomic store, sessions,
 scopes/hooks/autocmd, the selector and its design, every picker adapter with
-stubs, local config trust, tasks, git, ssh, statusline, health, the public API
-and the commands.
+stubs, local config trust, tasks, git (mocked and real), ssh, statusline,
+health, the public API, the commands, plus a regression spec for the review
+findings (ssh argv order, non-blocking rows, fzf preview, API surface).

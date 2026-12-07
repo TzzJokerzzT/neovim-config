@@ -137,8 +137,10 @@ instead of failing. All backends receive the same rows: pin, current marker,
 name, remote marker, tags, git branch with dirty/ahead/behind and the number
 of opens.
 
-Telescope and snacks show a preview of the project README, or a bounded file
-tree when there is no README.
+Every backend shows a preview of the project README, or a bounded file tree
+when there is no README: telescope and snacks with their own previewer, fzf-lua
+with an fzf `--preview` command over the project path carried in the first
+field of each item.
 
 ==============================================================================
 5. WINDOW DESIGN                                             *projects-design*
@@ -158,6 +160,7 @@ selector. Its whole appearance is configuration:
       zindex = 60,
       preview = false,       -- open a README/tree pane next to the list
       preview_ratio = 0.45,
+      separators = { cursor = "> ", blank = "  ", field = " " },
       icons = {
         pinned = "", current = "", git = "", dirty = "+",
         tag = "", files = "", remote = "", note = "", todo = "",
@@ -215,7 +218,7 @@ the project is left and when Neovim exits. Entering a project replays it.
 >lua
     session = {
       enabled = true,
-      format = "mksession",
+      format = "mksession",  -- only mksession is implemented
       options = "buffers,curdir,folds,help,tabpages,winpos,winsize",
     }
 <
@@ -230,9 +233,18 @@ the project is left and when Neovim exits. Entering a project replays it.
     }
 <
 
-`ctx` carries `entry`, `previous` (the project being left, or nil), `scope`
-and, for `on_leave`, the same fields. Typical uses: switching the colorscheme,
-enabling an LSP, exporting environment variables.
+`ctx` carries `entry`, `previous` (the project being left, or nil) and `scope`.
+Typical uses: switching the colorscheme, enabling an LSP, exporting environment
+variables.
+
+Other plugins can join the lifecycle at runtime without touching the setup
+table:
+
+>lua
+    require("projects").hooks.add("on_enter", function(entry, ctx) ... end)
+    require("projects").hooks.list("on_leave")
+    require("projects").hooks.clear("on_enter")
+<
 
 `auto_switch = false` by default. When true, a `BufEnter` autocmd (augroup
 `ProjectsAutoSwitch`) enters the project that owns the new buffer, without
@@ -259,6 +271,9 @@ anything else your hooks read). It is executed only when:
 
 `trust = "never"` never runs project code. One changed byte changes the hash,
 so the prompt returns. The default choice in the prompt is "Deny".
+
+`trust = "always"` is an explicit opt-out: project code runs with no prompt at
+all. Only use it for directories you control.
 
 >lua
     local_config = {
@@ -298,8 +313,13 @@ local cwd does not change.
 11. GIT AND WORKSPACES                              *projects-git-workspaces*
 
 Git decoration is read per project with a short TTL cache (`git.ttl`, in
-seconds). A directory outside git, a missing binary or a failing command only
-hides the decoration. `git.enabled = false` turns it off.
+seconds). Rendering a row never spawns a process: rows read the cache, and
+`prefetch()` refreshes it in the background (after a project is entered, added
+or scanned, and when the selector opens) and re-renders when the answer
+arrives. One `git status --porcelain=v2 --branch` gives branch, divergence and
+dirtiness, so a cold project costs two processes. A directory outside git, a
+missing binary or a failing command only hides the decoration.
+`git.enabled = false` turns it off.
 
 Workspaces are read from the monorepo manifests: `workspaces` in
 `package.json`, `pnpm-workspace.yaml`, `use` directives in `go.work` and
@@ -317,9 +337,13 @@ Workspaces are read from the monorepo manifests: `workspaces` in
 <
 
 Entering a remote project never changes the local cwd: it announces the host
-and leaves the buffers alone. Tasks, git information and any command built by
-the API run over `ssh` with the remote path single-quoted (`remote.argv()`), and
-`--` keeps an option-looking host from being parsed as a flag. `ssh_args`
+and leaves the buffers alone. Tasks run through `ssh` — never through a local
+shell — as does the git decoration, which is cached like the local one so a
+row never waits for the network. `remote.argv()` builds the argv as
+`{ "ssh", <ssh_args>, "--", <host>, <command> }`: `--` ends the option list
+*before* the host, the remote path is single-quoted exactly once and the whole
+remote shell line is one argument. A host with whitespace, or one starting with
+`-`, is rejected with an error instead of being passed to ssh. `ssh_args`
 defaults to `-o BatchMode=yes -o ConnectTimeout=5`.
 
 ==============================================================================
@@ -343,8 +367,8 @@ lists them. Pinned files are stored relative to the project root and are unique.
     { function() return require("projects").statusline() end }
 <
 
-The component reads the project published by the last enter, never the disk, so
-it is safe on every redraw. `format` supports `{icon}`, `{name}` and `{path}`.
+The component reads the project published by the last enter and the in-memory
+registry; it never walks the filesystem, so it is safe on every redraw. `format` supports `{icon}`, `{name}` and `{path}`.
 
 |:checkhealth| `projects` reports the data directory, the registry file, the
 session directory, `vim.ui.select`, which pickers are installed, git, ssh,
@@ -373,13 +397,15 @@ session directory, `vim.ui.select`, which pickers are installed, git, ssh,
     pin(path [,pinned])          pin/unpin          unpin(path)
     tag(path, tag)               add a tag           untag(path, tag)
     notes(path [,text])          read or write notes
-    todo(path [,text])           list or append a TODO
+    todo(path [,text])           list or append a TODO      todos(path)
+    hooks                        add/list/clear lifecycle hooks
     files(action, path, file)    "add" | "remove" | "list"
     statusline(opts)             statusline text, "" without a project
     reload()                     re-read the registry from disk
 
 Namespaces: `session` (|projects-sessions|), `tasks` (|projects-tasks|), `git`,
-`picker`, `health`, `detect`, `local_config`.
+`remote` (|projects-remote|), `hooks` (|projects-hooks|), `picker`, `health`,
+`detect`, `local_config`.
 
 ==============================================================================
 16. EVENTS                                                     *projects-events*
@@ -409,9 +435,10 @@ Namespaces: `session` (|projects-sessions|), `tasks` (|projects-tasks|), `git`,
 `projects.json` holds `{ version, projects: { [path] = entry } }` with `path`,
 `name`, `first_access`, `last_access`, `opens`, `pinned`, `tags`, `notes`,
 `todos`, `files` and `trust`. Every write goes to `projects.json.tmp.<pid>.<n>`
-in the same directory and is published with a rename, so a crash never leaves a
-half-written registry. A corrupt file is reported and treated as empty instead
-of aborting Neovim.
+in the same directory, flushed with `fsync` and published with a rename, so a
+crash never leaves a half-written registry. A failed save reports the error
+through |vim.notify()| instead of losing data silently. A corrupt file is
+reported and treated as empty instead of aborting Neovim.
 
 Nothing is executed from a project without an explicit trust decision
 (|projects-trust|), and no project config is read at startup.

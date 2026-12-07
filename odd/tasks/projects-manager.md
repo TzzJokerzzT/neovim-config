@@ -47,7 +47,10 @@ posición del cursor (con :mksession o un formato propio)". Se guarda una sesió
 proyecto al salir del proyecto y al cerrar Neovim; se restaura al entrar si existe.
 
 S8 — Pickers opcionales con preview (user, verbatim): "extensión para Telescope,
-fzf-lua y snacks.nvim, con preview del README o del árbol de archivos".
+fzf-lua y snacks.nvim, con preview del README o del árbol de archivos". Los tres
+muestran el README (o un árbol acotado): telescope y snacks con su previewer,
+fzf-lua con un comando fzf `--preview` sobre la ruta que viaja en el primer
+campo de cada ítem.
 
 S9 — Escaneo de carpetas (user, verbatim): "indicar ~/dev y que descubra todos los repos
 dentro". `:ProjectScan [path...]` recorre las rutas configuradas (o las dadas) hasta
@@ -81,8 +84,12 @@ build, test y run y ejecutarlos en un terminal". Se declaran en la config local 
 `opts.tasks.defaults`; `:ProjectTask [name]` las ejecuta en un terminal dentro del cwd
 del proyecto.
 
-S16 — Git (user, verbatim): "mostrar la rama actual y el estado en el selector". Rama y
-suciedad se muestran en cada fila del selector, con caché corta y sin bloquear.
+S16 — Git (user, verbatim): "mostrar la rama actual y el estado en el selector". Rama,
+suciedad y divergencia se muestran en cada fila. La fila solo lee la caché y
+nunca lanza un proceso; `prefetch()` refresca en segundo plano (al entrar,
+registrar o escanear, y al abrir el selector) y re-renderiza al llegar la
+respuesta. Un `git status --porcelain=v2 --branch` da rama, divergencia y
+suciedad juntos.
 
 S17 — Monorepos y workspaces (user, verbatim): "Soporte de monorepos y workspaces:
 subproyectos dentro de una raíz". Se leen `package.json` (`workspaces`),
@@ -90,8 +97,11 @@ subproyectos dentro de una raíz". Se leen `package.json` (`workspaces`),
 entrar a la raíz o a un subproyecto.
 
 S18 — Proyectos remotos SSH (user, verbatim): "Soporte para proyectos remotos (SSH)".
-Un proyecto puede declarar `remote = { host, path }`; las tareas, git y los comandos se
-construyen con `ssh` correctamente citados y no se cambia el cwd local.
+Un proyecto puede declarar `remote = { host, path }`; las tareas se ejecutan por
+`ssh` (nunca por un shell local), git se decora desde la caché remota y el cwd
+local no cambia. El argv es `{ "ssh", <ssh_args>, "--", <host>, <línea remota> }`:
+`--` cierra las opciones antes del host, la ruta remota se cita una sola vez y un
+host con espacios o que empiece por `-` se rechaza con error.
 
 S19 — Notas y TODOs por proyecto (user, verbatim): "Notas o TODOs por proyecto".
 
@@ -107,10 +117,12 @@ definidos, y que no escanee el disco en el arranque". El spec de lazy declara `c
 llamada a un comando, al autocmd de S13 o a la API hace trabajo.
 
 S23 — API pública (user, verbatim): "api publica calara para que otros plugins puedan
-integrarse". `require("projects")` expone `setup`, `current`, `list`, `get`, `add`,
-`remove`, `open`, `select`, `detect_root`, `workspaces`, `pin`, `unpin`, `tag`, `untag`,
-`files`, `notes`, `todos`, `session`, `tasks`, `git`, `statusline`, `picker`, `design`,
-`hooks` y eventos `User ProjectsEnter` / `User ProjectsLeave`.
+integrarse". `require("projects")` expone `setup`, `config`, `design`, `current`,
+`list`, `get`, `add`, `remove`, `open`/`enter`, `leave`, `select`, `detect_root`,
+`workspaces`, `scan`, `pin`, `unpin`, `tag`, `untag`, `files`, `notes`, `todo`,
+`todos`, `statusline`, `reload`, los namespaces `session`, `tasks`, `git`,
+`remote`, `hooks`, `picker`, `health`, `detect`, `local_config` y los eventos
+`User ProjectsEnter` / `User ProjectsLeave`.
 
 S24 — Configuración (user, verbatim): "configuración setup(opts)". Todo tiene default;
 `setup(opts)` mezcla profundo, valida enums y falla con mensaje claro ante un valor
@@ -118,8 +130,9 @@ inválido.
 
 S25 — Diseño de ventana (user, verbatim): "Tambien poder elegir y customizar el diseño de
 la ventana". `design` permite `layout = "float" | "split" | "dropdown"`, tamaño, borde,
-título, `winblend`, iconos, separadores, filas por nombre/estado/etiquetas y keymaps del
-selector propio.
+posición, título, `winblend`, `preview`/`preview_ratio`, iconos,
+`separators = { cursor, blank, field }`, `rows` (función propia de fila) y
+keymaps del selector propio.
 
 ## Tasks
 
@@ -158,3 +171,17 @@ enter/leave, sessions, scan, add/remove · 4ec860e selector window + pickers ·
 864f19a local config trust, tasks, git, ssh, statusline, health · 2b6e12d API,
 commands, docs, lazy spec · df4490d lazy-spec assertion (api spec now 63).
 Total: 312 assertions across five spec files, `./tests/run.sh` green.
+
+L5 (revisión independiente, hallazgos y correcciones): el verificador encontró
+S8 (fzf-lua sin preview), S16 (la fila bloqueaba 402 ms por proyecto sin caché),
+S18 (tareas remotas por shell local; `--` después del host; git remoto
+inaccesible por API), S23 (`todos` y `hooks` ausentes) y S25 (`separators`
+inexistente). Corregido: preview fzf por comando `--preview`; filas que solo
+leen caché con `prefetch()` asíncrono y re-render; tareas remotas por argv de
+`ssh` con `--` antes del host y validación de host; `hooks` como módulo con
+registro en runtime; `design.separators`; `todos`, `hooks` y `remote` en la API;
+escritura del registro con `fsync` real y aviso cuando falla; opciones muertas
+eliminadas (`session.format` json, `remote.open`) o implementadas
+(`picker_options`, `tasks.terminal.auto_close`); aserciones tautológicas del
+spec reemplazadas y patrón frágil del tmpdir escapado con `vim.pesc`. Nuevo
+`tests/regressions_spec.lua` (42 aserciones) fija cada hallazgo. Total: 358.
