@@ -123,22 +123,21 @@ function Store:save()
 
   write_counter = write_counter + 1
   local tmp = string.format("%s.tmp.%d.%d", self.path, vim.fn.getpid(), write_counter)
-  local fd = io.open(tmp, "w")
+  local fd, open_error = vim.uv.fs_open(tmp, "w", 420)
   if not fd then
-    self.save_error = string.format("cannot create the temporary file %s", tmp)
+    self.save_error = string.format("cannot create the temporary file %s: %s", tmp, tostring(open_error))
     return false
   end
-  local written = fd:write(encoded)
+  local written, write_error = vim.uv.fs_write(fd, encoded, 0)
   if not written then
-    fd:close()
+    pcall(vim.uv.fs_close, fd)
     os.remove(tmp)
-    self.save_error = string.format("cannot write the temporary file %s", tmp)
+    self.save_error = string.format("cannot write the temporary file %s: %s", tmp, tostring(write_error))
     return false
   end
-  pcall(function()
-    fd:flush()
-  end)
-  fd:close()
+  -- fsync before the rename: the renamed file must not be a hole after a crash.
+  pcall(vim.uv.fs_fsync, fd)
+  pcall(vim.uv.fs_close, fd)
 
   local renamed, rename_error = vim.uv.fs_rename(tmp, self.path)
   if not renamed then
@@ -418,6 +417,21 @@ end
 
 function M.reset()
   instance = nil
+end
+
+---Save a store and report a failure instead of losing it silently.
+---@param target table|nil store instance (defaults to the registry)
+---@return boolean
+function M.persist(target)
+  local target_store = target or M.instance()
+  if target_store:save() then
+    return true
+  end
+  vim.notify(
+    string.format("[projects] cannot save %s: %s", target_store.path, tostring(target_store.save_error)),
+    vim.log.levels.ERROR
+  )
+  return false
 end
 
 return M

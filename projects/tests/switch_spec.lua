@@ -218,7 +218,7 @@ local found = scan.find({ dev }, { depth = 3 })
 table.sort(found)
 h.eq(
   table.concat(vim.tbl_map(function(path)
-    return path:gsub("^" .. dev .. "/", "")
+    return (path:gsub("^" .. vim.pesc(dev) .. "/", ""))
   end, found), ","),
   "deep/three,one,two",
   "find returns detected roots, skips ignored dirs and respects depth"

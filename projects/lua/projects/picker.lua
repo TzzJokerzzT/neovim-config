@@ -132,22 +132,56 @@ local function pick_telescope(entries, opts)
   return picker
 end
 
+-- fzf-lua has no stable cross-version Lua previewer contract, so the preview is
+-- a plain fzf preview command over the project path carried in the first field
+-- of every item: the README when there is one, a bounded tree otherwise (S8).
+local function fzf_preview_command()
+  local preview = config().preview
+  local limit = preview.max_lines or 200
+  local parts = { "p={1}" }
+  for _, name in ipairs(preview.readme_names or { "README.md" }) do
+    parts[#parts + 1] = string.format('f="$p/%s"; if [ -f \"$f\" ]; then head -n %d \"$f\"; exit 0; fi', name, limit)
+  end
+  parts[#parts + 1] = string.format('ls -A \"$p\" 2>/dev/null | head -n %d', limit)
+  return table.concat(parts, "; ")
+end
+
 local function pick_fzf(entries, opts)
   local ok_fzf, fzf = pcall(require, "fzf-lua")
   if not ok_fzf or type(fzf.fzf_exec) ~= "table" and type(fzf.fzf_exec) ~= "function" then
     return pick_ui(entries, opts)
   end
-  local items, by_index = {}, {}
+  local items, by_path, by_label = {}, {}, {}
   for index, entry in ipairs(entries) do
-    items[index] = label(entry)
-    by_index[items[index]] = entry
+    local text = label(entry)
+    items[index] = string.format("%s\t%s", entry.path, text)
+    by_path[entry.path] = entry
+    by_label[text] = entry
   end
+
+  local function resolve(selected)
+    local line = selected and selected[1]
+    if type(line) ~= "string" then
+      return nil
+    end
+    local path = line:match("^([^\t]+)\t")
+    if path and by_path[path] then
+      return by_path[path]
+    end
+    return by_label[line]
+  end
+
   local ok_exec = pcall(fzf.fzf_exec, items, {
     prompt = opts.prompt or "Projects> ",
-    previewer = "builtin",
+    fzf_opts = {
+      ["--delimiter"] = "\t",
+      ["--with-nth"] = "2..",
+      ["--preview"] = fzf_preview_command(),
+      ["--preview-window"] = "right:45%",
+    },
     actions = {
       ["default"] = function(selected)
-        local choice = selected and selected[1] and by_index[selected[1]]
+        local choice = resolve(selected)
         if choice and type(opts.on_select) == "function" then
           opts.on_select(choice)
         end
@@ -203,11 +237,13 @@ local BACKENDS = {
 ---@param opts table|nil { picker, prompt, on_select, ... }
 ---@return any handle the backend returned, when it returns one
 function M.pick(entries, opts)
-  opts = opts or {}
+  opts = vim.tbl_deep_extend("force", config().picker_options or {}, opts or {})
   if not entries or #entries == 0 then
     vim.notify("[projects] no projects to show", vim.log.levels.INFO)
     return nil
   end
+  -- Warm the branch information for the next open without blocking this one.
+  require("projects.ui.rows").prefetch(entries)
   local backend = M.resolve(opts.picker)
   local fn = BACKENDS[backend] or pick_ui
   local ok, result = pcall(fn, entries, opts)

@@ -4,6 +4,10 @@
 -- `tasks.defaults`, the project's `.project.json` and its trusted `.nvim.lua`.
 -- Reading definitions never prompts; only `local_config.apply()` can ask for
 -- trust, and a task only runs when the user asks for it.
+--
+-- A local task runs in a terminal inside the project root. A remote task runs
+-- the same command through `ssh` (see `projects.remote`), never through a local
+-- shell, and never changes the local cwd.
 
 local M = {}
 
@@ -68,7 +72,7 @@ function M.environment(entry)
   return env
 end
 
----Shell line for one task, wrapping it in ssh for a remote project.
+---Resolved command (string, list or function) for one task name.
 ---@param entry table
 ---@param name string
 ---@param opts table|nil
@@ -86,24 +90,78 @@ function M.command(entry, name, opts)
   if type(command) ~= "string" or command == "" then
     return nil
   end
+  return command
+end
+
+---Command to execute for one task: a shell line locally, an ssh run remotely.
+---@param entry table
+---@param name string
+---@param opts table|nil
+---@return string|nil
+function M.executable(entry, name, opts)
+  local command = M.command(entry, name, opts)
+  if not command then
+    return nil
+  end
   local ok_remote, remote = pcall(require, "projects.remote")
   if ok_remote and remote.is_remote(entry) then
-    return remote.command(entry, command)
+    return table.concat(remote.argv(entry, command), " ")
   end
   return command
 end
 
-local function default_spawn(command, ctx)
+---argv (or shell line) for a task, plus the cwd and env it needs.
+---@param entry table
+---@param name string
+---@param opts table|nil
+---@return table|nil
+function M.plan(entry, name, opts)
+  local command = M.command(entry, name, opts)
+  if not command then
+    return nil
+  end
+  local ok_remote, remote = pcall(require, "projects.remote")
+  local is_remote = ok_remote and remote.is_remote(entry)
+  local argv = command
+  local cwd = entry.path
+  if is_remote then
+    argv = remote.argv(entry, command)
+    cwd = nil
+  end
+  return {
+    name = name,
+    command = command,
+    argv = argv,
+    cwd = cwd,
+    env = M.environment(entry),
+    remote = is_remote,
+  }
+end
+
+local function default_spawn(plan)
   local terminal = config().tasks.terminal
   local size = terminal.size or 12
   local prefix = terminal.direction == "vertical" and "vertical " or ""
   vim.cmd(string.format("%s%s %dnew", prefix, terminal.position or "botright", size))
   local buffer = vim.api.nvim_get_current_buf()
   vim.bo[buffer].bufhidden = "hide"
-  local job = vim.fn.jobstart(command, {
+  local job = vim.fn.jobstart(plan.argv, {
     term = true,
-    cwd = ctx.cwd,
-    env = next(ctx.env) and ctx.env or nil,
+    cwd = plan.cwd,
+    env = next(plan.env) and plan.env or nil,
+    on_exit = function()
+      if not config().tasks.terminal.auto_close then
+        return
+      end
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(buffer) then
+          local windows = vim.fn.win_findbuf(buffer)
+          for _, win in ipairs(windows) do
+            pcall(vim.api.nvim_win_close, win, true)
+          end
+        end
+      end)
+    end,
   })
   if job <= 0 then
     return nil
@@ -119,21 +177,13 @@ end
 ---@return boolean
 function M.run(entry, name, opts)
   opts = opts or {}
-  local command = M.command(entry, name, opts)
-  if not command then
+  local plan = M.plan(entry, name, opts)
+  if not plan then
     vim.notify(string.format("[projects] no task %q for %s", name, entry.name or entry.path), vim.log.levels.WARN)
     return false
   end
-  local ok_remote, remote = pcall(require, "projects.remote")
-  local is_remote = ok_remote and remote.is_remote(entry)
-  local ctx = {
-    cwd = is_remote and nil or entry.path,
-    env = M.environment(entry),
-    name = name,
-    remote = is_remote,
-  }
   local spawn = opts.spawn or default_spawn
-  local ok, handle = pcall(spawn, command, ctx)
+  local ok, handle = pcall(spawn, plan)
   if not ok then
     vim.notify(string.format("[projects] task %q failed to start: %s", name, handle), vim.log.levels.ERROR)
     return false

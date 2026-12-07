@@ -127,15 +127,16 @@ h.eq(definitions.run, "echo default-run", "global defaults fill the gaps")
 local captured = {}
 local spawned = tasks.run({ path = repo, name = "repo" }, "build", {
   store = s,
-  spawn = function(command, ctx)
-    captured[#captured + 1] = { command = command, ctx = ctx }
+  spawn = function(plan)
+    captured[#captured + 1] = plan
     return 42
   end,
 })
-h.ok(spawned, "run reports success when the spawner accepts the command")
-h.eq(captured[1].command, "make all", "run passes the declared command")
-h.eq(captured[1].ctx.cwd, repo, "run spawns inside the project root")
-h.eq(captured[1].ctx.env.APP_ENV, "dev", "task env comes from the project config")
+h.ok(spawned, "run reports success when the spawner accepts the plan")
+h.eq(captured[1].argv, "make all", "run passes the declared command")
+h.eq(captured[1].cwd, repo, "run spawns inside the project root")
+h.eq(captured[1].env.APP_ENV, "dev", "task env comes from the project config")
+h.eq(captured[1].remote, false, "a local task is not remote")
 
 local missing = tasks.run({ path = repo }, "nope", { store = s, spawn = function() end })
 h.eq(missing, false, "an unknown task reports failure")
@@ -181,9 +182,10 @@ end
 
 local exec, calls = fake_exec({
   { match = "--show-toplevel", stdout = repo .. "\n" },
-  { match = "--abbrev-ref HEAD", stdout = "main\n" },
-  { match = "status --porcelain", stdout = " M src/x.lua\n" },
-  { match = "HEAD...@{upstream}", stdout = "2\t1\n" },
+  {
+    match = "status --porcelain=v2 --branch",
+    stdout = "# branch.oid abc\n# branch.head main\n# branch.ab +2 -1\n1 M. N... src/x.lua\n",
+  },
 })
 local info = git.info(repo, { exec = exec })
 h.eq(info.branch, "main", "git reports the current branch")
@@ -194,9 +196,7 @@ h.eq(info.root, repo, "git reports the repository root")
 
 local clean_exec = fake_exec({
   { match = "--show-toplevel", stdout = repo .. "\n" },
-  { match = "--abbrev-ref HEAD", stdout = "dev\n" },
-  { match = "status --porcelain", stdout = "" },
-  { match = "HEAD...@{upstream}", code = 1 },
+  { match = "status --porcelain=v2 --branch", stdout = "# branch.head dev\n" },
 })
 git.clear()
 local clean = git.info(repo, { exec = clean_exec })
@@ -205,13 +205,12 @@ h.eq(clean.ahead, 0, "a missing upstream reports no divergence")
 
 local norepo = git.info(tmp .. "/nowhere", { exec = fake_exec({}) })
 h.eq(norepo, nil, "a directory outside git yields nothing")
+h.eq(#calls, 2, "a cold project costs two git processes, not four")
 
 -- Cache: the second call reuses the result unless refresh is asked.
 local counting_exec, counting_calls = fake_exec({
   { match = "--show-toplevel", stdout = repo .. "\n" },
-  { match = "--abbrev-ref HEAD", stdout = "main\n" },
-  { match = "status --porcelain", stdout = "" },
-  { match = "HEAD...@{upstream}", code = 1 },
+  { match = "status --porcelain=v2 --branch", stdout = "# branch.head main\n" },
 })
 git.clear()
 git.info(repo, { exec = counting_exec })
@@ -249,17 +248,30 @@ h.eq(remote.quote("a b'c"), [['a b'\''c']], "remote paths are shell quoted")
 
 local argv = remote.argv(remote_entry, "git status --porcelain")
 h.eq(argv[1], "ssh", "remote commands run through ssh")
-h.ok(vim.tbl_contains(argv, "dev@box"), "the ssh target is the configured host")
-h.ok(vim.tbl_contains(argv, "cd '/srv/my app' && git status --porcelain"), "the remote command cds into the quoted path")
+local host_index, dash_index
+for index, value in ipairs(argv) do
+  if value == "dev@box" then
+    host_index = index
+  end
+  if value == "--" then
+    dash_index = index
+  end
+end
+h.ok(host_index ~= nil, "the ssh target is the configured host")
+h.ok(dash_index ~= nil and host_index ~= nil and dash_index < host_index, "`--` ends the options before the host")
+h.eq(argv[#argv], "cd '/srv/my app' && git status --porcelain", "the remote command is the last, single argument")
+h.ok(argv[#argv]:find("git status", 1, true) == 1 + #("cd '/srv/my app' && "), "only the remote shell sees the command")
 h.eq(remote.command(remote_entry, "make test"), "cd '/srv/my app' && make test", "command builds the remote shell line")
 h.eq(remote.command({ path = repo }, "make test"), "make test", "a local project keeps the plain command")
 
 local remote_exec, remote_calls = fake_exec({
-  { match = "cd '/srv/my app' && git rev-parse --abbrev-ref HEAD", stdout = "feature\n" },
-  { match = "cd '/srv/my app' && git status --porcelain", stdout = " M x\n" },
+  {
+    match = "cd '/srv/my app' && git status --porcelain=v2 --branch",
+    stdout = "# branch.head feature\n# branch.ab +1 -0\n? x\n",
+  },
 })
 local remote_info = remote.info(remote_entry, { exec = remote_exec })
-h.ok(#remote_calls >= 2, "remote info goes through the injected executor")
+h.eq(#remote_calls, 1, "remote info uses one ssh round trip")
 h.eq(remote_info.remote, true, "remote info is marked as remote")
 h.eq(remote_info.branch, "feature", "remote info reports the branch")
 h.eq(remote_info.dirty, true, "remote info reports a dirty worktree")

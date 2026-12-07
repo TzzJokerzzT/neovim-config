@@ -61,7 +61,7 @@ M.defaults = {
   session = {
     enabled = true,
     dir = "sessions",
-    format = "mksession", -- mksession | json
+    format = "mksession", -- only mksession is implemented
     options = "buffers,curdir,folds,help,tabpages,winpos,winsize",
   },
 
@@ -120,7 +120,6 @@ M.defaults = {
   remote = {
     enabled = true,
     ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" },
-    open = "terminal", -- terminal | scp
   },
 
   -- statusline (S20)
@@ -136,6 +135,7 @@ M.defaults = {
     height = 0.55,
     border = "rounded",
     position = "botright",
+    separators = { cursor = "> ", blank = "  ", field = " " },
     title = " Projects ",
     winblend = 0,
     zindex = 60,

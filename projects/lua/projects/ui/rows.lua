@@ -1,13 +1,17 @@
 -- One row per project, shared by the built-in window and every picker adapter.
 --
--- The row is a display concern only: name, pin, current marker, tags, git
--- branch and open counter, in that order, with icons taken from the configured
--- design (S25).
+-- Rendering is a pure read of the caches: `rows.format` never runs git or ssh,
+-- so a redraw costs nothing. `rows.prefetch` warms those caches in the
+-- background and calls back when a re-render makes sense (S16).
 
 local M = {}
 
 local function config()
   return require("projects.config").get()
+end
+
+local function separators()
+  return config().design.separators or { cursor = "> ", blank = "  ", field = " " }
 end
 
 ---Git decoration for a row: branch, dirty mark, ahead/behind.
@@ -28,27 +32,61 @@ function M.git_text(git)
   if git.behind and git.behind > 0 then
     parts[#parts + 1] = string.format("v%d", git.behind)
   end
-  return table.concat(parts, " ")
+  return table.concat(parts, separators().field)
 end
 
----Resolve the git info for an entry, honouring the config switch. Never
----raises: a missing git or a broken repository only hides the decoration.
+---Cached git info for an entry (local or remote). Never runs a process.
 ---@param entry table
 ---@return table|nil
 function M.git_for(entry)
   local cfg = config()
-  if not cfg.git.enabled or entry.remote then
+  if not cfg.git.enabled then
     return nil
   end
-  local ok, git = pcall(require, "projects.git")
-  if not ok then
+  local ok_remote, remote = pcall(require, "projects.remote")
+  if ok_remote and remote.is_remote(entry) then
+    return remote.cached(entry)
+  end
+  local ok_git, git = pcall(require, "projects.git")
+  if not ok_git then
     return nil
   end
-  local ok_info, info = pcall(git.info, entry.path)
-  if not ok_info then
-    return nil
+  return git.cached(entry.path)
+end
+
+---Warm the git/ssh caches for `entries` in the background.
+---Calls `done` synchronously when nothing is stale.
+---@param entries table[]
+---@param done function|nil
+function M.prefetch(entries, done)
+  done = done or function() end
+  local paths, remotes = {}, {}
+  local ok_remote, remote = pcall(require, "projects.remote")
+  for _, entry in ipairs(entries or {}) do
+    if ok_remote and remote.is_remote(entry) then
+      remotes[#remotes + 1] = entry
+    else
+      paths[#paths + 1] = entry.path
+    end
   end
-  return info
+  local pending = 2
+  local function step()
+    pending = pending - 1
+    if pending == 0 then
+      done()
+    end
+  end
+  local ok_git, git = pcall(require, "projects.git")
+  if ok_git then
+    git.prefetch(paths, step)
+  else
+    step()
+  end
+  if ok_remote then
+    remote.prefetch(remotes, step)
+  else
+    step()
+  end
 end
 
 ---@param entry table
@@ -79,7 +117,7 @@ function M.format(entry, ctx)
   if ctx.opens ~= false and entry.opens and entry.opens > 0 then
     parts[#parts + 1] = string.format("(%d)", entry.opens)
   end
-  return table.concat(parts, " ")
+  return table.concat(parts, separators().field)
 end
 
 ---Row with the cursor marker used by the built-in window.
@@ -88,7 +126,8 @@ end
 ---@param selected boolean
 ---@return string
 function M.cursor_line(entry, ctx, selected)
-  return (selected and "> " or "  ") .. M.format(entry, ctx)
+  local marks = separators()
+  return (selected and marks.cursor or marks.blank) .. M.format(entry, ctx)
 end
 
 return M

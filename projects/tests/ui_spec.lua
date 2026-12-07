@@ -56,7 +56,7 @@ local capped = preview.lines({ path = repo, name = "alpha" }, { readme = true, m
 h.eq(table.concat(capped, "|"), "# Alpha|l1", "preview honours max_lines")
 
 local tree_only = preview.lines({ path = repo .. "/../bare", name = "bare" }, { readme = false, tree = true, tree_depth = 2 })
-h.ok(#tree_only >= 0, "a missing directory yields no lines instead of an error")
+h.eq(#tree_only, 0, "a missing directory yields no lines instead of an error")
 
 h.write(tmp .. "/dev/tree/a.lua", "a")
 h.write(tmp .. "/dev/tree/sub/b.lua", "b")

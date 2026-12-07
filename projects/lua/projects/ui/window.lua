@@ -432,6 +432,11 @@ function M.open(entries, opts)
   if d.preview then
     M.open_preview(handle)
   end
+  require("projects.ui.rows").prefetch(handle.entries, function()
+    if vim.api.nvim_buf_is_valid(buf) then
+      M.render(handle)
+    end
+  end)
   return handle
 end
 

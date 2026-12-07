@@ -59,8 +59,9 @@ function M.add(input, opts)
   end
   local entry = store:upsert(resolved, meta)
   if opts.save ~= false then
-    store:save()
+    require("projects.store").persist(store)
   end
+  pcall(require("projects.ui.rows").prefetch, { entry })
   return entry
 end
 
@@ -77,7 +78,7 @@ function M.remove(input, opts)
   end
   local removed = store:remove(require("projects.detect").canonical(path))
   if removed and opts.save ~= false then
-    store:save()
+    require("projects.store").persist(store)
   end
   return removed
 end
@@ -122,7 +123,7 @@ function M.files(action, path, file, opts)
     error(string.format("[projects] invalid files action %q: expected add, remove or list", tostring(action)), 0)
   end
   if opts and opts.save ~= false and action ~= "list" then
-    store:save()
+    require("projects.store").persist(store)
   end
   return result
 end
@@ -138,7 +139,7 @@ function M.note(path, text, opts)
   end
   store:set_note(path, text)
   if not opts or opts.save ~= false then
-    store:save()
+    require("projects.store").persist(store)
   end
   return entry
 end
@@ -157,7 +158,7 @@ function M.todo(path, text, opts)
     result = store:add_todo(path, text)
   end
   if text and (not opts or opts.save ~= false) then
-    store:save()
+    require("projects.store").persist(store)
   end
   return result
 end

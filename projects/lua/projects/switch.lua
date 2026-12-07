@@ -26,12 +26,7 @@ function M.scope_command(scope)
 end
 
 local function run_hooks(name, entry, ctx)
-  for _, hook in ipairs(config().hooks[name] or {}) do
-    local ok, err = pcall(hook, entry, ctx)
-    if not ok then
-      vim.notify(string.format("[projects] %s hook failed: %s", name, err), vim.log.levels.WARN)
-    end
-  end
+  require("projects.hooks").run(name, entry, ctx)
 end
 
 local function fire(event, entry)
@@ -158,12 +153,15 @@ function M.enter(entry, opts)
 
   s:touch(entry.path)
   if opts.save ~= false then
-    s:save()
+    require("projects.store").persist(s)
   end
 
   vim.g.projects_current_path = entry.path
   run_hooks("on_enter", entry, ctx)
   fire("ProjectsEnter", entry)
+  if not is_remote(entry) then
+    pcall(require("projects.ui.rows").prefetch, { entry })
+  end
 
   return ctx
 end

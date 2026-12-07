@@ -153,7 +153,7 @@ end
 function M.pin(path, pinned)
   local s = store()
   local entry = s:set_pinned(path, pinned ~= false)
-  s:save()
+  require("projects.store").persist(s)
   return entry
 end
 
@@ -169,7 +169,7 @@ end
 function M.tag(path, tag)
   local s = store()
   local entry = s:add_tag(path, tag)
-  s:save()
+  require("projects.store").persist(s)
   return entry
 end
 
@@ -179,7 +179,7 @@ end
 function M.untag(path, tag)
   local s = store()
   local entry = s:remove_tag(path, tag)
-  s:save()
+  require("projects.store").persist(s)
   return entry
 end
 
@@ -194,7 +194,7 @@ function M.notes(path, text)
     return entry and entry.notes or nil
   end
   local entry = s:set_note(path, text)
-  s:save()
+  require("projects.store").persist(s)
   return entry
 end
 
@@ -202,6 +202,10 @@ end
 ---@param path string
 ---@param text string|nil
 ---@return table|nil
+function M.todos(path)
+  return M.todo(path)
+end
+
 function M.todo(path, text)
   local s = store()
   local entry = s:get(path)
@@ -212,7 +216,7 @@ function M.todo(path, text)
     return entry.todos or {}
   end
   local todo = s:add_todo(path, text)
-  s:save()
+  require("projects.store").persist(s)
   return todo
 end
 
@@ -237,7 +241,7 @@ function M.files(action, path, file)
   else
     error(string.format("[projects] invalid files action %q: expected add, remove or list", tostring(action)), 0)
   end
-  s:save()
+  require("projects.store").persist(s)
   return result
 end
 
@@ -254,6 +258,8 @@ function M.reload()
   return require("projects.registry").reload()
 end
 
+M.hooks = require("projects.hooks")
+M.remote = require("projects.remote")
 M.session = require("projects.session")
 M.tasks = require("projects.tasks")
 M.git = require("projects.git")

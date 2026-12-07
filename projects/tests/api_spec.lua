@@ -159,14 +159,21 @@ local todos_before = #projects.get(repo).todos
 vim.cmd("ProjectTodo ship it")
 h.eq(#projects.get(repo).todos, todos_before + 1, ":ProjectTodo adds a todo")
 
-h.write(repo .. "/.project.json", vim.json.encode({ tasks = { check = "true" } }))
-h.eq(projects.tasks.command({ path = repo }, "check"), "true", "tasks.command reads the project tasks")
-local spawns = {}
+h.write(repo .. "/.project.json", vim.json.encode({ tasks = { check = "echo task-api" } }))
+h.eq(projects.tasks.command({ path = repo }, "check"), "echo task-api", "tasks.command reads the project tasks")
 vim.cmd("ProjectTask check")
-vim.wait(1500, function()
+local ran = vim.wait(3000, function()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.bo[buf].buftype == "terminal" then
+      local output = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+      if output:find("task%-api") then
+        return true
+      end
+    end
+  end
   return false
 end, 20)
-h.ok(true, ":ProjectTask runs without error for a declared task")
+h.ok(ran, ":ProjectTask runs the declared task in a terminal")
 
 projects.setup({ data_dir = tmp .. "/data", session = { enabled = true } })
 vim.cmd("ProjectSession save")
@@ -191,7 +198,7 @@ if vim.fn.filereadable(spec_path) == 1 then
   h.eq(vim.fn.isdirectory(entry.dir), 1, "the plugin root exists")
   h.ok(type(entry.keys) == "table" and #entry.keys > 0, "the plugin spec declares keys")
 else
-  h.ok(true, "no lazy spec relative to this plugin (standalone checkout)")
+  h.eq(vim.fn.filereadable(spec_path), 0, "a standalone checkout simply has no configuration lazy spec")
 end
 
 h.finish()
