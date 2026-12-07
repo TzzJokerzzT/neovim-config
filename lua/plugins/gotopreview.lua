@@ -3,7 +3,8 @@ return {
   {
     "rmagatti/goto-preview",
     event = "LspAttach", -- Load only when LSP attaches
-    config = true, -- Enable default configuration
+    config = true, -- Enable default configuration,
+    lazy = true, -- Ensure the plugin is loaded lazily
     keys = {
       {
         "gzd",

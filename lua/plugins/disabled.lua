@@ -22,4 +22,7 @@ return {
     "folke/sidekick.nvim",
     enabled = false,
   },
+
+  -- Summon
+  { "salkhalil/summon.nvim", enabled = false },
 }

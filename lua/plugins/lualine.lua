@@ -44,6 +44,7 @@ return {
   "nvim-lualine/lualine.nvim",
   event = "VeryLazy", -- Load this plugin on the 'VeryLazy' event
   requires = { "nvim-tree/nvim-web-devicons", opt = true }, -- Optional dependency for icons
+  lazy = true, -- Load this plugin lazily
   opts = {
     options = {
       theme = "iceberg_dark", -- Set the theme for lualine

@@ -19,9 +19,9 @@ M.colors = {
   bg_alt = "#0d0a0d",
   bg_highlight = "#1a1018",
   fg = "#f5f3ef",
-  fg_alt = "#b9b2a9",
+  fg_alt = "#c2c0c0",
   border = "#36202a",
-  muted = "#776d66",
+  muted = "#c2c0c0",
 
   string = "#55ead4",
   number = "#f3e600",

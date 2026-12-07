@@ -5,6 +5,7 @@ return {
   dependencies = {
     "nvzone/volt",
   },
+  lazy = true,
   config = function()
     require("triforce").setup({
       enabled = true, -- Enable/disable the entire plugin

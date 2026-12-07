@@ -3,6 +3,7 @@ return {
   {
     "Sou1lah/Sticky-Notes-for-Nvim-",
     event = "VeryLazy",
+    layz = true,
     config = function()
       vim.g.sticky_notes_lazy_loaded = true
       require("sticky-notes").setup({
