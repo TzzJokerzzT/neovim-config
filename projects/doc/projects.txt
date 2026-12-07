@@ -132,8 +132,9 @@ Backends, resolved in this order when `picker = "auto"`:
     ui               |vim.ui.select| (always available)
     window           the built-in window        |projects-design|
 
-A configured backend that is not installed falls back to |vim.ui.select|
-instead of failing. All backends receive the same rows: pin, current marker,
+`picker_options` is merged into the options handed to the backend, for example
+to force a telescope theme or a fzf layout. A configured backend that is not
+installed falls back to |vim.ui.select| instead of failing. All backends receive the same rows: pin, current marker,
 name, remote marker, tags, git branch with dirty/ahead/behind and the number
 of opens.
 
@@ -305,7 +306,12 @@ local cwd does not change.
 >lua
     tasks = {
       defaults = { build = "make", test = "make test" },
-      terminal = { position = "botright", size = 12, direction = "horizontal" },
+      terminal = {
+        position = "botright",
+        size = 12,
+        direction = "horizontal",   -- horizontal | vertical
+        auto_close = false,         -- close the terminal window when the task ends
+      },
     }
 <
 

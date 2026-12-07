@@ -80,7 +80,8 @@ option, the trust model, the remote/ssh quoting, the Lua API and the events
 ./tests/run.sh
 ```
 
-Five headless spec files (312 assertions) assert through the public interface:
+Six headless spec files (366 assertions here, 361 from a standalone checkout)
+assert through the public interface:
 config validation, root detection and workspaces, the atomic store, sessions,
 scopes/hooks/autocmd, the selector and its design, every picker adapter with
 stubs, local config trust, tasks, git (mocked and real), ssh, statusline,

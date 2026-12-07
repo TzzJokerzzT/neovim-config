@@ -185,3 +185,19 @@ eliminadas (`session.format` json, `remote.open`) o implementadas
 (`picker_options`, `tasks.terminal.auto_close`); aserciones tautológicas del
 spec reemplazadas y patrón frágil del tmpdir escapado con `vim.pesc`. Nuevo
 `tests/regressions_spec.lua` (42 aserciones) fija cada hallazgo. Total: 358.
+
+L6 (segunda revisión independiente del arreglo): S8, S18 y S23 pasan con
+pruebas reales (fzf 0.75 en pty con ruta hostil, `--` antes del host y host
+inválido rechazado, superficie completa). Dos hallazgos nuevos corregidos:
+S16 — `remember()` invocaba el callback antes de escribir la caché, así que el
+re-render veía el último proyecto sin decorar; ahora la caché se escribe antes
+del callback y `:ProjectScan` también hace prefetch; S25 — la ventana
+hardcodeaba `"> "` / `"  "` y solo `field` se respetaba; ahora usa
+`separators.cursor` / `separators.blank` a través de `rows.cursor_line`.
+Además: `store.persist()` también en `scan` y en el hash de confianza (para que
+un fallo de guardado se reporte), bucle de escritura corta en `fs_write`,
+árbol fzf acotado con `find -maxdepth` en vez de `ls -A`, y docs de
+`picker_options` y `tasks.terminal.auto_close`. Los dos nuevos tests de
+regresión (orden caché→callback y separadores de la ventana) fallan contra el
+código anterior: mutación verificada 48/50. Total: 366 en este config, 361 en
+un checkout suelto.
