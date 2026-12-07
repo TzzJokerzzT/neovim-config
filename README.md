@@ -20,3 +20,17 @@ Refer to the [documentation](https://lazyvim.github.io/installation) to get star
   import → LSP definition request, so aliases and barrels work when tsserver is
   attached. See `:h react_props` for the output, the navigation, the resolution
   order and the Lua API.
+
+- `projects` — `:Projects` opens a selector over the projects this config knows
+  about, and entering one changes the cwd with a configurable scope
+  (`global`/`tab`/`window`), restores its session and runs hooks.
+  Roots are detected upward from `.git`, `package.json`, `Cargo.toml`, `go.mod`
+  and other configurable markers; the registry is one JSON file under
+  `stdpath("data")` written atomically. Discovery never runs at startup: the
+  plugin is lazy, with commands and keys. It also ships monorepo workspaces,
+  per-project tasks in a terminal, git branch/status in the rows, ssh remotes,
+  notes/TODOs, harpoon-style pinned files, a statusline component and
+  `:checkhealth projects`. `.project.json` is read as data; `.nvim.lua` only
+  runs after an explicit trust decision tied to the file hash. `:h projects`
+  documents the commands, the design options of the built-in window, the Lua
+  API and the events.

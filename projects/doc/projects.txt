@@ -1,0 +1,427 @@
+*projects.txt*  Project manager for Neovim: detection, registry, selector
+
+Author: local plugin of this Neovim configuration
+License: MIT
+
+==============================================================================
+CONTENTS                                                     *projects-contents*
+
+  1. Introduction ..................................... |projects-intro|
+  2. Setup ............................................. |projects-setup|
+  3. Commands ....................................... |projects-commands|
+  4. The selector ................................... |projects-selector|
+  5. Window design .................................... |projects-design|
+  6. Entering a project .............................. |projects-entering|
+  7. Sessions ....................................... |projects-sessions|
+  8. Hooks and autocmd ................................. |projects-hooks|
+  9. Local project config and trust ................... |projects-trust|
+ 10. Tasks ............................................. |projects-tasks|
+ 11. Git and workspaces .......................... |projects-git-workspaces|
+ 12. Remote projects .................................. |projects-remote|
+ 13. Notes, TODOs and pinned files ............... |projects-notes-files|
+ 14. Statusline and checkhealth ............. |projects-statusline-health|
+ 15. Lua API ............................................ |projects-api|
+ 16. Events ........................................... |projects-events|
+ 17. Storage and safety ............................. |projects-storage|
+ 18. Specs ............................................. |projects-specs|
+
+==============================================================================
+1. INTRODUCTION                                               *projects-intro*
+
+A small project manager with no mandatory dependency.
+
+  - It finds the project root by walking up from a file or the cwd until it
+    meets a configured marker (`.git`, `package.json`, `Cargo.toml`, `go.mod`,
+    `Makefile`, a `*.csproj` glob, ...).            |projects-detection|
+  - It keeps the list in one JSON file under |stdpath()| `"data"`, written
+    atomically (temporary file, then rename).        |projects-storage|
+  - `:Projects` opens a selector. The default backend is |vim.ui.select|, so
+    the plugin works with zero plugins installed. Telescope, fzf-lua and
+    snacks.nvim are used when present, and a built-in window is always
+    available.                                      |projects-selector|
+  - Entering a project changes the working directory with a configurable scope
+    (`:cd`, `:tcd` or `:lcd`), restores its session and runs hooks.
+
+Nothing is scanned at startup: the registry is read lazily and the first disk
+walk happens when you ask for it.                    |projects-lazy|
+
+==============================================================================
+2. SETUP                                                     *projects-setup*
+
+>lua
+    require("projects").setup({
+      scope = "global",       -- global | tab | window
+      picker = "ui",          -- ui | window | telescope | fzf-lua | snacks | auto
+      roots = { ".git", "package.json", "Cargo.toml", "go.mod", "Makefile" },
+      scan = { paths = { "~/dev" }, depth = 4 },
+      statusline = { icon = "", format = "{icon} {name}" },
+    })
+<
+
+Defaults ship with the plugin and are never mutated: options are merged deep,
+lists are replaced wholesale, and an invalid value fails loudly at setup time
+(for example an unknown `scope` or `picker`).
+
+Every option lives in `lua/projects/config.lua` under `M.defaults`; read the
+active table with `require("projects").config()`.
+
+Lazy loading ~
+                                                        *projects-lazy*
+The plugin spec in `lua/plugins/projects.lua` uses `lazy = true` with `cmd` and
+`keys`, and `plugin/projects.lua` only defines commands. `setup()` installs the
+optional autocmd and a session-on-exit hook; it does not scan directories,
+detect roots or read the registry.
+
+==============================================================================
+3. COMMANDS                                               *projects-commands*
+
+:Projects [picker|query]                                    *:Projects*
+    Open the selector over the registry and enter the chosen project. An
+    argument naming a backend forces it (`:Projects window`); any other
+    argument filters by name, path or tag (`:Projects api`).
+
+:ProjectAdd [path]                                       *:ProjectAdd*
+    Register a directory, or the root of the current buffer when no argument
+    is given. Registering an existing project only refreshes its metadata.
+
+:ProjectRemove [path]                                 *:ProjectRemove*
+    Remove a project from the registry. The directory itself is never touched.
+
+:ProjectScan [path...]                                  *:ProjectScan*
+    Walk the given folders (or `scan.paths`, or the cwd) up to `scan.depth`
+    and register every directory that matches a root marker.
+    `node_modules`, `.git`, `target`, `dist`, `.cache` and hidden folders are
+    skipped.
+
+:ProjectPin                                              *:ProjectPin*
+    Toggle the pin of the current project. Pinned projects sort first.
+
+:ProjectTag [tag]                                       *:ProjectTag*
+    Without an argument, show the tags of the current project. With one, add
+    that tag (`:ProjectTag work`).
+
+:ProjectFiles [add|remove|list] [file]                *:ProjectFiles*
+    Manage the harpoon-style pinned files of the current project. Paths are
+    stored relative to the project root. `list` opens a selector and jumps to
+    the chosen file.
+
+:ProjectNote [text]                                     *:ProjectNote*
+    Read the notes of the current project, or replace them with `text`.
+
+:ProjectTodo [text]                                     *:ProjectTodo*
+    List the TODOs of the current project, or append a new one.
+
+:ProjectTask [name]                                     *:ProjectTask*
+    Run a declared task (`build`, `test`, `run` or any other name) in a
+    terminal inside the project root. Without an argument, pick from a list.
+
+:ProjectWorkspace [name]                           *:ProjectWorkspace*
+    Enter one of the subprojects declared by a monorepo root.
+
+:ProjectSession [save|restore|delete|path]             *:ProjectSession*
+    Manage the session of the current project.
+
+==============================================================================
+4. THE SELECTOR                                           *projects-selector*
+
+Backends, resolved in this order when `picker = "auto"`:
+
+    snacks.nvim      |projects-snacks|
+    telescope.nvim   |projects-telescope|
+    fzf-lua          |projects-fzf|
+    ui               |vim.ui.select| (always available)
+    window           the built-in window        |projects-design|
+
+A configured backend that is not installed falls back to |vim.ui.select|
+instead of failing. All backends receive the same rows: pin, current marker,
+name, remote marker, tags, git branch with dirty/ahead/behind and the number
+of opens.
+
+Telescope and snacks show a preview of the project README, or a bounded file
+tree when there is no README.
+
+==============================================================================
+5. WINDOW DESIGN                                             *projects-design*
+
+`picker = "window"` (or the `window` entry of `auto`) uses the built-in
+selector. Its whole appearance is configuration:
+
+>lua
+    design = {
+      layout = "float",      -- float | split | dropdown
+      width = 0.62,          -- fraction of the editor, or absolute columns
+      height = 0.55,         -- fraction of the editor, or absolute lines
+      border = "rounded",
+      position = "botright", -- used by the split layout
+      title = " Projects ",
+      winblend = 0,
+      zindex = 60,
+      preview = false,       -- open a README/tree pane next to the list
+      preview_ratio = 0.45,
+      icons = {
+        pinned = "", current = "", git = "", dirty = "+",
+        tag = "", files = "", remote = "", note = "", todo = "",
+      },
+      rows = nil,            -- optional function(entry, ctx) -> string
+      keymaps = {
+        open = { "<CR>" },
+        preview = { "<Tab>" },
+        pin = { "p" },
+        tag = { "t" },
+        note = { "n" },
+        files = { "f" },
+        tasks = { "x" },
+        workspace = { "w" },
+        delete = { "d" },
+        filter = { "/" },
+        close = { "q", "<Esc>" },
+      },
+    }
+<
+
+Overrides merge deep, so replacing one icon keeps the rest. `j`/`k`, the arrow
+keys, `g` and `G` move the cursor; `/` filters by name, path or tag.
+
+==============================================================================
+6. ENTERING A PROJECT                                     *projects-entering*
+
+                                                        *projects-scope*
+The cwd change follows `scope`:
+
+    "global"   :cd    one cwd for the whole Neovim
+    "tab"      :tcd   one cwd per tabpage
+    "window"   :lcd   one cwd per window
+
+The order of operations is fixed:
+
+    on_leave hooks of the previous project
+    save the previous project's session
+    change the cwd
+    restore the new project's session
+    read the local project config (see |projects-trust|)
+    count the open, write the registry
+    on_enter hooks of the new project
+    fire `User ProjectsEnter`
+
+A hook that raises is reported and never aborts the switch.
+
+==============================================================================
+7. SESSIONS                                               *projects-sessions*
+
+One session file per project under `data_dir/sessions`, written with
+|:mksession| (buffers, splits, tabpages, folds, cursor and window sizes) when
+the project is left and when Neovim exits. Entering a project replays it.
+
+>lua
+    session = {
+      enabled = true,
+      format = "mksession",
+      options = "buffers,curdir,folds,help,tabpages,winpos,winsize",
+    }
+<
+
+==============================================================================
+8. HOOKS AND AUTOCMD                                         *projects-hooks*
+
+>lua
+    hooks = {
+      on_enter = { function(entry, ctx) ... end },
+      on_leave = function(entry, ctx) ... end,  -- a single function works too
+    }
+<
+
+`ctx` carries `entry`, `previous` (the project being left, or nil), `scope`
+and, for `on_leave`, the same fields. Typical uses: switching the colorscheme,
+enabling an LSP, exporting environment variables.
+
+`auto_switch = false` by default. When true, a `BufEnter` autocmd (augroup
+`ProjectsAutoSwitch`) enters the project that owns the new buffer, without
+restoring a session. `:ProjectAdd` is needed once so the project exists.
+
+==============================================================================
+9. LOCAL PROJECT CONFIG AND TRUST                   *projects-local_config*
+
+Two optional files at the project root:
+
+    .project.json   data only, read without prompting
+    .nvim.lua      code, only after an explicit trust decision
+
+`.project.json` fields: `name`, `tags`, `tasks`, `env`. Nothing in it is
+executed, and `env` is only applied to the process of a task you run
+explicitly.
+
+`.nvim.lua` is a Lua chunk whose return value is a table (`tasks`, `env`, and
+anything else your hooks read). It is executed only when:
+
+    1. the store already trusts the SHA-256 of the file, or
+    2. you answer "Always" to the prompt, or
+    3. `local_config.trust = "always"` (explicit opt-out of the prompt).
+
+`trust = "never"` never runs project code. One changed byte changes the hash,
+so the prompt returns. The default choice in the prompt is "Deny".
+
+>lua
+    local_config = {
+      enabled = true,
+      files = { ".nvim.lua", ".project.json" },
+      trust = "ask",   -- ask | always | never
+      secure = false,  -- true: use vim.secure.read (Neovim's trust database)
+    }
+<
+
+With `secure = true` the file is read through |vim.secure.read|, so Neovim's
+own trust database gates it; the plugin's hash remains the second gate.
+
+==============================================================================
+10. TASKS                                                     *projects-tasks*
+
+Definitions come from `tasks.defaults`, then `.project.json`, then a trusted
+`.nvim.lua` (later sources win). A command is a shell string, a list, or a
+function receiving the entry.
+
+    :ProjectTask build
+    :ProjectTask test
+    :ProjectTask run
+
+The task runs in a terminal split inside the project root, with the project
+`env` applied. For a remote project the command is wrapped in `ssh` and the
+local cwd does not change.
+
+>lua
+    tasks = {
+      defaults = { build = "make", test = "make test" },
+      terminal = { position = "botright", size = 12, direction = "horizontal" },
+    }
+<
+
+==============================================================================
+11. GIT AND WORKSPACES                              *projects-git-workspaces*
+
+Git decoration is read per project with a short TTL cache (`git.ttl`, in
+seconds). A directory outside git, a missing binary or a failing command only
+hides the decoration. `git.enabled = false` turns it off.
+
+Workspaces are read from the monorepo manifests: `workspaces` in
+`package.json`, `pnpm-workspace.yaml`, `use` directives in `go.work` and
+`[workspace] members` in `Cargo.toml`. `:ProjectWorkspace` enters one of them.
+
+==============================================================================
+12. REMOTE PROJECTS                                         *projects-remote*
+
+>lua
+    require("projects").add({
+      path = "ssh://dev@box/srv/app",          -- display identity
+      name = "app",
+      remote = { host = "dev@box", path = "/srv/app" },
+    })
+<
+
+Entering a remote project never changes the local cwd: it announces the host
+and leaves the buffers alone. Tasks, git information and any command built by
+the API run over `ssh` with the remote path single-quoted (`remote.argv()`), and
+`--` keeps an option-looking host from being parsed as a flag. `ssh_args`
+defaults to `-o BatchMode=yes -o ConnectTimeout=5`.
+
+==============================================================================
+13. NOTES, TODOS AND PINNED FILES                     *projects-notes-files*
+
+Notes, TODOs and pinned files are stored with the project in the same JSON:
+
+    :ProjectNote remember the fixtures
+    :ProjectTodo write the docs
+    :ProjectFiles add                       " pins the current buffer
+    :ProjectFiles list                      " jump to a pinned file
+
+A todo is a `{ text, done, created }` record; `require("projects").todo(path)`
+lists them. Pinned files are stored relative to the project root and are unique.
+
+==============================================================================
+14. STATUSLINE AND CHECKHEALTH                *projects-statusline-health*
+
+>lua
+    -- lualine
+    { function() return require("projects").statusline() end }
+<
+
+The component reads the project published by the last enter, never the disk, so
+it is safe on every redraw. `format` supports `{icon}`, `{name}` and `{path}`.
+
+|:checkhealth| `projects` reports the data directory, the registry file, the
+session directory, `vim.ui.select`, which pickers are installed, git, ssh,
+`vim.secure` and whether the automatic cwd follow is on.
+
+==============================================================================
+15. LUA API                                                     *projects-api*
+
+`require("projects")` is stable and safe to call before `setup()`.
+
+    setup(opts)                  merge options, install hooks/autocmd
+    config()                     active configuration table
+    design()                     active selector design table
+    list(opts)                   entries, pinned first then most recent
+                                 (`opts.tag`, `opts.query`)
+    get(path)                    one entry or nil
+    add(input, opts)             register (`{ path, name, tags, remote }`)
+    remove(input)                drop from the registry
+    current()                    project owning the cwd/buffer, or nil
+    open(entry)                  enter it (alias: enter)
+    leave(entry)                 run only the leave side
+    select(opts)                 open the selector and enter the choice
+    detect_root(path, opts)      root detection with custom patterns
+    workspaces(root)             monorepo subprojects
+    scan(paths, opts)            discover and register repositories
+    pin(path [,pinned])          pin/unpin          unpin(path)
+    tag(path, tag)               add a tag           untag(path, tag)
+    notes(path [,text])          read or write notes
+    todo(path [,text])           list or append a TODO
+    files(action, path, file)    "add" | "remove" | "list"
+    statusline(opts)             statusline text, "" without a project
+    reload()                     re-read the registry from disk
+
+Namespaces: `session` (|projects-sessions|), `tasks` (|projects-tasks|), `git`,
+`picker`, `health`, `detect`, `local_config`.
+
+==============================================================================
+16. EVENTS                                                     *projects-events*
+
+                                                       *ProjectsEnter*
+`User ProjectsEnter` — after a project was entered. `data = { path, name }`.
+
+                                                       *ProjectsLeave*
+`User ProjectsLeave` — before the cwd change, after the leave hooks.
+`data = { path, name }`.
+
+>lua
+    vim.api.nvim_create_autocmd("User", {
+      pattern = "ProjectsEnter",
+      callback = function(args)
+        vim.notify("entered " .. args.data.name)
+      end,
+    })
+<
+
+==============================================================================
+17. STORAGE AND SAFETY                                     *projects-storage*
+
+    data_dir/projects.json    the registry
+    data_dir/sessions/*.vim   one session per project
+
+`projects.json` holds `{ version, projects: { [path] = entry } }` with `path`,
+`name`, `first_access`, `last_access`, `opens`, `pinned`, `tags`, `notes`,
+`todos`, `files` and `trust`. Every write goes to `projects.json.tmp.<pid>.<n>`
+in the same directory and is published with a rename, so a crash never leaves a
+half-written registry. A corrupt file is reported and treated as empty instead
+of aborting Neovim.
+
+Nothing is executed from a project without an explicit trust decision
+(|projects-trust|), and no project config is read at startup.
+
+==============================================================================
+18. SPECS                                                     *projects-specs*
+
+The specs assert through the public interface and run headless:
+
+    ./tests/run.sh
+    nvim -l tests/core_spec.lua
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
