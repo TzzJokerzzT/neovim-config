@@ -3,6 +3,7 @@ return {
   -- Requires: playerctl (sudo pacman -S playerctl)
   {
     "nvim-lua/plenary.nvim",
+    lazy = true,
     config = function()
       local spotify = {}
       local win = nil
