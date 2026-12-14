@@ -1,0 +1,81 @@
+*nvimdebug.txt*  VS Code-like debugger experience over nvim-dap
+
+CONTENTS                                                  *nvimdebug-contents*
+
+  1. Introduction ........................... |nvimdebug-intro|
+  2. Commands ............................... |nvimdebug-commands|
+  3. Launch Configurations .................. |nvimdebug-launch|
+  4. Sidebar & Drawer Keymaps ............... |nvimdebug-ui-keys|
+
+==============================================================================
+1. INTRODUCTION                                              *nvimdebug-intro*
+
+`nvimdebug` provides a VS Code-inspired Run & Debug experience built on top of
+`nvim-dap`:
+- Single-buffer collapsible accordion sidebar (Variables, Watch, Call Stack,
+  Breakpoints & Exception filters).
+- Switchable bottom drawer (Debug Console with expandable object trees + Output).
+- Compact floating toolbar with clickable step/continue/stop controls.
+- Interactive expandable hover inspector and inline changed-value virtual text.
+- Full `.vscode/launch.json` (JSONC, variables, `envFile`, `preLaunchTask`,
+  `compounds`) and zero-config detection for JS/TS (Node, Bun, Vite, Next.js,
+  Astro) and Rust (`codelldb`).
+- Atomic per-project persistence of breakpoints, logpoints, watches, and
+  exception filters.
+
+==============================================================================
+2. COMMANDS                                               *nvimdebug-commands*
+
+`:NvimDebugStart` / `:NvimDebugLaunch`     Pick and launch a configuration.
+`:NvimDebugInitLaunch`                    Generate starter `.vscode/launch.json`.
+`:NvimDebugContinue`                      Continue or start debugging.
+`:NvimDebugRestart`                       Restart active session.
+`:NvimDebugStop`                          Terminate active session.
+`:NvimDebugStopAll`                       Terminate all active sessions.
+`:NvimDebugStepOver`                      Step over.
+`:NvimDebugStepInto`                      Step into.
+`:NvimDebugStepOut`                       Step out.
+`:NvimDebugToggleUI`                      Toggle sidebar, drawer, and toolbar.
+`:NvimDebugSidebar`                       Toggle Run & Debug sidebar.
+`:NvimDebugConsole`                       Toggle Debug Console drawer.
+`:NvimDebugBreakpoint`                    Toggle breakpoint at cursor.
+`:NvimDebugBreakpointCondition`           Set conditional breakpoint at cursor.
+`:NvimDebugLogpoint`                      Set logpoint at cursor.
+`:NvimDebugBreakpointToggleEnable`        Enable/disable breakpoint at cursor.
+`:NvimDebugClearBreakpoints`              Remove all breakpoints.
+`:NvimDebugWatch [expr]`                  Add expression to Watch list.
+`:NvimDebugHover`                         Inspect expression under cursor.
+`:NvimDebugSession`                       Switch active debug session.
+`:NvimDebugExceptions`                    Toggle exception breakpoint filters.
+
+==============================================================================
+3. LAUNCH CONFIGURATIONS                                    *nvimdebug-launch*
+
+`nvimdebug` parses `.vscode/launch.json` and `.vscode/tasks.json` using a
+pure-Lua JSONC decoder (line comments, block comments, trailing commas).
+Supported substitutions include `${workspaceFolder}`, `${workspaceFolderBasename}`,
+`${file}`, `${fileBasename}`, `${fileBasenameNoExtension}`, `${fileDirname}`,
+`${fileExtname}`, `${relativeFile}`, `${cwd}`, and `${env:VAR}`.
+
+==============================================================================
+4. SIDEBAR & DRAWER KEYMAPS                                *nvimdebug-ui-keys*
+
+Sidebar:
+  `<CR>` / `za` / `l`   Toggle section or expand variable / jump to frame
+  `h`                   Collapse variable or section
+  `a` / `e` / `d`       Add watch / edit watch or variable / delete item
+  `<Space>`             Enable/disable breakpoint or exception filter
+  `c`                   Edit breakpoint condition
+  `w`                   Add variable to Watch
+  `y`                   Copy variable/watch value
+  `1`..`4`              Jump to section header
+  `q`                   Close sidebar
+
+Drawer:
+  `i`                   Evaluate expression in Debug Console
+  `<Tab>`               Switch between Debug Console and Output tabs
+  `<CR>`                Expand result tree or jump to `file:line`
+  `C`                   Clear active tab
+  `q`                   Close drawer
+
+vim:tw=78:ts=8:ft=help:norl:
