@@ -27,16 +27,14 @@ require("lazy").setup({
     -- Biome is NOT imported globally; it's auto-detected per project
     -- via plugins/project-tools.lua (checks for biome.json)
     { import = "lazyvim.plugins.extras.formatting.prettier" },
-    { import = "lazyvim.plugins.extras.lang.astro" },
-    { import = "lazyvim.plugins.extras.linting.eslint" },
-
-    -- Debbuging plugins
-    { import = "lazyvim.plugins.extras.dap.core" },
 
     -- Linting plugins
     { import = "lazyvim.plugins.extras.linting.eslint" },
 
-    -- Language support plugins
+    -- Debugging plugins
+    { import = "lazyvim.plugins.extras.dap.core" },
+
+    -- Language support plugins (lang.astro is enabled in lazyvim.json)
     { import = "lazyvim.plugins.extras.lang.json" },
     { import = "lazyvim.plugins.extras.lang.markdown" },
 
