@@ -2,11 +2,19 @@
 -- component under the cursor).
 --
 -- Run from the nvim config root:
---   nvim -l tests/react_props_spec.lua
+--   nvim --clean -l tests/react_props_spec.lua
 --
 -- Everything is asserted through the public interface: `collect()` for the
 -- parsed model, `render()` for the panel body, and `:ReactProps` / the keymap
 -- for the buffer and window effects. Nothing here reads module internals.
+
+vim.opt.rtp:prepend(vim.fn.getcwd())
+-- Tree-sitter's compiled `tsx` parser lives in stdpath("data")/site, which
+-- `--clean` strips from rtp; append it when present so `--clean -l` works too.
+local site = vim.fn.stdpath("data") .. "/site"
+if vim.uv.fs_stat(site) then
+  vim.opt.rtp:append(site)
+end
 
 local failures, total = {}, 0
 

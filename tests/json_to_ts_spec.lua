@@ -1,10 +1,12 @@
 -- Specs for lib/json_to_ts.lua (JSON / object literal -> TypeScript types).
 --
 -- Run from the nvim config root:
---   nvim -l tests/json_to_ts_spec.lua
+--   nvim --clean -l tests/json_to_ts_spec.lua
 --
 -- Every case asserts the exact generated TypeScript output, and the command
 -- cases assert the buffer effects through the public `:JsonToTs` interface.
+
+vim.opt.rtp:prepend(vim.fn.getcwd())
 
 local failures, total = {}, 0
 
