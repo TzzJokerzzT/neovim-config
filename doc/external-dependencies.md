@@ -56,7 +56,6 @@ not a broken configuration, and the startup check ignores them.
 | `zoxide`             | The `z` shell jump. Shell-level, not used by Neovim, but part of this setup.        |
 | `wl-copy`/`wl-paste` | Remote clipboard on Wayland, used by `lua/config/remote_clipboard.lua`.            |
 | `mpv`                | The pomodoro break sound (`lua/lib/pomodoro.lua`).                                 |
-| `playerctl`          | Spotify controls over MPRIS (`lua/plugins/spotify.lua`).                           |
 
 ## Neovim floor
 
