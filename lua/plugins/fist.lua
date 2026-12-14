@@ -57,6 +57,7 @@ return {
   {
     "folke/snacks.nvim",
     optional = true,
+    lazy = true,
     keys = {
       {
         "<leader>fo",
