@@ -98,6 +98,29 @@ vim.api.nvim_create_autocmd({ "DirChanged", "VimEnter" }, {
 -- Run immediately since this file loads on VeryLazy (after VimEnter)
 vim.schedule(detect_project_tools)
 
+-- ─── External Tool Check ────────────────────────────────────────────────
+-- `f:st` is the external `fs` binary, and fd and rg are what its Find and Search
+-- panes shell out to; lazy.nvim installs none of them. Warn once, after the UI
+-- is up, when one is missing. See lua/config/toolcheck.lua and
+-- doc/external-dependencies.md.
+
+vim.api.nvim_create_autocmd("VimEnter", {
+  group = vim.api.nvim_create_augroup("external_tool_check", { clear = true }),
+  callback = vim.schedule_wrap(function()
+    require("config.toolcheck").report()
+  end),
+  desc = "f:st: warn once when a required external tool is missing",
+})
+
+-- VimEnter has already passed when this file is loaded lazily (Neovim started
+-- without a file argument), so run it now as well. report() is guarded by its
+-- own flag, so the two paths can never notify twice.
+if vim.v.vim_did_enter == 1 then
+  vim.schedule(function()
+    require("config.toolcheck").report()
+  end)
+end
+
 -- ─── Macro Recording Notifications ──────────────────────────────────────
 -- Shows a notification when macro recording starts/stops, including
 -- the register being used.
