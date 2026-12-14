@@ -72,6 +72,7 @@ return {
   -- ── LSP: register Biome server ──────────────────────────────────────────
   {
     "neovim/nvim-lspconfig",
+    lazy = true,
     opts = {
       servers = {
         -- Biome LSP (only attaches when biome.json exists in project root,
@@ -85,6 +86,7 @@ return {
   {
     "stevearc/conform.nvim",
     optional = true,
+    lazy = true,
     opts = function(_, opts)
       opts.formatters_by_ft = opts.formatters_by_ft or {}
       opts.formatters = opts.formatters or {}
@@ -106,11 +108,18 @@ return {
       }
 
       for _, ft in ipairs(js_fts) do
-        opts.formatters_by_ft[ft] = opts.formatters_by_ft[ft] or {}
-        -- Biome-check first (mutually exclusive with Prettier)
-        table.insert(opts.formatters_by_ft[ft], "biome-check")
+        local list = opts.formatters_by_ft[ft] or {}
+        local filtered = {}
+        for _, name in ipairs(list) do
+          if name ~= "biome-check" and name ~= "prettier" then
+            table.insert(filtered, name)
+          end
+        end
+        -- Biome-check first (mutually exclusive with Prettier via condition)
+        table.insert(filtered, "biome-check")
         -- Prettier second (only runs when Biome is absent)
-        table.insert(opts.formatters_by_ft[ft], "prettier")
+        table.insert(filtered, "prettier")
+        opts.formatters_by_ft[ft] = filtered
       end
 
       -- Biome-check: ONLY run when biome.json exists in project root
@@ -120,8 +129,7 @@ return {
           if not root then
             return false
           end
-          return (vim.fn.filereadable(root .. "/biome.json") == 1
-            or vim.fn.filereadable(root .. "/biome.jsonc") == 1)
+          return (vim.fn.filereadable(root .. "/biome.json") == 1 or vim.fn.filereadable(root .. "/biome.jsonc") == 1)
         end,
       }
 
@@ -133,8 +141,7 @@ return {
           if not root then
             return true -- no root found, let prettier try
           end
-          return (vim.fn.filereadable(root .. "/biome.json") ~= 1
-            and vim.fn.filereadable(root .. "/biome.jsonc") ~= 1)
+          return (vim.fn.filereadable(root .. "/biome.json") ~= 1 and vim.fn.filereadable(root .. "/biome.jsonc") ~= 1)
         end,
       }
     end,
@@ -143,6 +150,7 @@ return {
   -- ── LSP conflict resolution: stop ESLint when Biome is active ───────────
   {
     "neovim/nvim-lspconfig",
+    lazy = true,
     opts = {
       setup = {
         biome = function()

@@ -13,6 +13,7 @@ local filesNames = { "javascript", "javascriptreact", "typescript", "typescriptr
 return {
   {
     "neovim/nvim-lspconfig",
+    lazy = true,
     opts = {
       servers = {
         biome = {
