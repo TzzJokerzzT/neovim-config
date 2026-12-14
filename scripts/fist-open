@@ -1,0 +1,38 @@
+#!/bin/sh
+# f:st -> Neovim bridge.
+#
+# `fs --opener` invokes this program with exactly one argument: the absolute
+# path the user accepted, inheriting fs's working directory.
+#
+# The path never travels on a command line. In Neovim, `:edit <path>` mangles
+# `#` (previous buffer name), `%` (current file name, silently editing nothing)
+# and `$` (environment expansion), so quoting cannot save this. Instead the path
+# goes into the choice file and Neovim reads it itself.
+#
+# Requires $NVIM (set by Neovim for its children) and $FIST_CHOICE_FILE (set by
+# lua/lib/fist.lua when it spawns fs).
+
+set -u
+
+path=${1:-}
+if [ -z "$path" ]; then
+  echo "fist-open: no path given" >&2
+  exit 2
+fi
+
+if [ -z "${NVIM:-}" ]; then
+  echo "fist-open: \$NVIM is not set; cannot reach the parent Neovim" >&2
+  exit 3
+fi
+
+choice=${FIST_CHOICE_FILE:-}
+if [ -z "$choice" ]; then
+  echo "fist-open: \$FIST_CHOICE_FILE is not set" >&2
+  exit 4
+fi
+
+printf '%s' "$path" >"$choice" || exit 5
+
+# Fixed expression, so no user data reaches the command line. stdout is
+# discarded because fs is still drawing on this terminal.
+exec nvim --server "$NVIM" --remote-expr 'luaeval("require(\"lib.fist\").accept()")' >/dev/null
