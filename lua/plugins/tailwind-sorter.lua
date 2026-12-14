@@ -3,30 +3,20 @@ return {
     "luckasRanarison/tailwind-tools.nvim",
     name = "tailwind-tools",
     build = ":UpdateRemotePlugins",
+    ft = { "html", "css", "scss", "javascriptreact", "typescriptreact", "astro", "svelte", "vue" },
+    cmd = {
+      "TailwindSort",
+      "TailwindConcealToggle",
+      "TailwindColorToggle",
+      "TailwindNextClass",
+      "TailwindPrevClass",
+    },
     dependencies = {
       "nvim-treesitter/nvim-treesitter",
-      "nvim-telescope/telescope.nvim", -- optional
-      "neovim/nvim-lspconfig", -- optional
+      { "nvim-telescope/telescope.nvim", optional = true },
+      { "neovim/nvim-lspconfig", optional = true },
     },
     lazy = true,
-    opts = {}, -- your configuration
-  },
-  {
-    "hrsh7th/nvim-cmp",
-    dependencies = {
-      "tailwind-tools",
-      "onsails/lspkind-nvim",
-      -- ...
-    },
-    opts = function()
-      return {
-        -- ...
-        formatting = {
-          format = require("lspkind").cmp_format({
-            before = require("tailwind-tools.cmp").lspkind_format,
-          }),
-        },
-      }
-    end,
+    opts = {},
   },
 }
