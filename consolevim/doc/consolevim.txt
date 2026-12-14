@@ -1,0 +1,68 @@
+*consolevim.txt*  Live inline runtime logger for JS/TS (Console Ninja style)
+
+CONTENTS                                                 *consolevim-contents*
+
+  1. Introduction .......................... |consolevim-intro|
+  2. Commands .............................. |consolevim-commands|
+  3. External CLI Wrapper .................. |consolevim-cli|
+  4. Inspector & Viewer Keymaps ............ |consolevim-keys|
+
+==============================================================================
+1. INTRODUCTION                                             *consolevim-intro*
+
+`consolevim` streams `console.*` calls and uncaught errors directly from
+Node.js, Bun, and Chromium/Brave (via CDP + Source Maps) into Neovim as
+compact EOL virtual text, an expandable floating inspector, and a
+chronological log viewer.
+
+==============================================================================
+2. COMMANDS                                              *consolevim-commands*
+
+`:ConsoleVimStart`              Start the embedded `vim.uv` TCP NDJSON server.
+`:ConsoleVimStop`               Stop the server and all managed jobs.
+`:ConsoleVimRun [cmd]`          Run a script/file with preload injection.
+`:ConsoleVimBrowser [url]`      Attach/launch browser CDP bridge + source maps.
+`:ConsoleVimInspect`            Open floating tree inspector for cursor line.
+`:ConsoleVimViewer`             Toggle chronological Log Viewer bottom split.
+`:ConsoleVimClear`              Clear all buffered logs.
+`:ConsoleVimClearFile`          Clear logs for current buffer.
+`:ConsoleVimToggle`             Toggle inline virtual text visibility.
+`:ConsoleVimStatus`             Show server address, clients, and log count.
+
+==============================================================================
+3. EXTERNAL CLI WRAPPER                                       *consolevim-cli*
+
+From any external terminal (tmux/split), run commands through `bin/consolevim`:
+>
+  consolevim bun dev
+  consolevim npm run dev
+  consolevim node src/index.ts
+<
+It auto-discovers the active Neovim instance via the discovery file for your
+workspace and streams logs in real time without modifying your project.
+
+==============================================================================
+4. INSPECTOR & VIEWER KEYMAPS                                *consolevim-keys*
+
+Inspector:
+  `<CR>` / `l` / `h`    Expand / collapse object tree nodes
+  `]` / `[`             Next / previous invocation on this line
+  `a`                   Toggle summary list of all invocations
+  `gf`                  Jump to source file if present on disk
+  `y`                   Copy JSON payload to `+` register
+  `d`                   Clear logs on this line
+  `q` / `<Esc>`         Close inspector
+
+Viewer:
+  `<CR>` / `i`          Open floating detail inspector for selected log
+  `<Space>` / `o` / `l` Expand / collapse log details inline inside viewer
+  `h`                   Collapse inline details or nested node
+  `gf` / `g`            Jump to `file:line` when source exists on disk
+  `y`                   Copy JSON payload of selected log
+  `f`                   Cycle level filter (`all|log|info|warn|error|debug`)
+  `s`                   Cycle source filter (`all|node|bun|browser`)
+  `/`                   Search substring/file filter
+  `x` / `C`             Reset filters / clear all logs
+  `q`                   Close viewer
+
+vim:tw=78:ts=8:ft=help:norl:

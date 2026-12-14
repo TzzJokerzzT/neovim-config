@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# External CLI wrapper for consolevim.
+# Run any Node or Bun command from your terminal and stream console.* logs to Neovim:
+#   consolevim bun dev
+#   consolevim npm run dev
+#   consolevim node src/index.ts
+
+set -euo pipefail
+
+if [ "$#" -lt 1 ]; then
+  echo "Usage: consolevim <command> [args...]" >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PRELOAD_PATH="$(cd "$SCRIPT_DIR/.." && pwd)/runtime/preload.cjs"
+
+export CONSOLEVIM_WORKSPACE="${CONSOLEVIM_WORKSPACE:-$PWD}"
+
+CMD_NAME="$(basename "$1")"
+if [ "$CMD_NAME" = "bun" ] || [ "$CMD_NAME" = "bunx" ]; then
+  BIN="$1"
+  shift
+  exec "$BIN" --preload "$PRELOAD_PATH" "$@"
+else
+  if [ -n "${NODE_OPTIONS:-}" ]; then
+    export NODE_OPTIONS="$NODE_OPTIONS --enable-source-maps --require $PRELOAD_PATH"
+  else
+    export NODE_OPTIONS="--enable-source-maps --require $PRELOAD_PATH"
+  fi
+  exec "$@"
+fi
