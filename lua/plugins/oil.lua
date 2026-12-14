@@ -7,7 +7,14 @@ return {
     lazy = false,
 
     keys = {
-      { "-", "<CMD>Oil --float<CR>", desc = "Open Oil (floating)" },
+      { "-", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
+      -- Single explorer entry point. `e`/`E` used to open neo-tree (extra removed)
+      -- and `fe`/`fE` would land on the snacks tree explorer, which is disabled in
+      -- plugins/disabled.lua. Every explorer key resolves to Oil.
+      { "<leader>e", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
+      { "<leader>E", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
+      { "<leader>fe", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
+      { "<leader>fE", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
       -- { "<leader>-", "<CMD>Oil --float<CR>", desc = "Open Oil (floating)" },
     },
 
