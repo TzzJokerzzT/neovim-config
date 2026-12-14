@@ -19,12 +19,6 @@ return {
     enabled = true,
   },
 
-  -- Filebuf
-  {
-    "HuntFeng/filebuf.nvim",
-    enabled = false,
-  },
-
   -- Sidekick
   {
     "folke/sidekick.nvim",
