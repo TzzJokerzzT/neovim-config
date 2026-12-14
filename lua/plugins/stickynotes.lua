@@ -3,7 +3,7 @@ return {
   {
     "Sou1lah/Sticky-Notes-for-Nvim-",
     event = "VeryLazy",
-    layz = true,
+    lazy = true,
     config = function()
       vim.g.sticky_notes_lazy_loaded = true
       require("sticky-notes").setup({
@@ -12,7 +12,7 @@ return {
     end,
     keys = {
       { "<leader>mn", "<cmd>StickyNote<cr>", desc = "Open Sticky Note" },
-      { "<leader>ms", "<cmd>StickyNotePicker<cr>", desc = "Browse Sticky Notes" },
+      { "<leader>ma", "<cmd>StickyNotePicker<cr>", desc = "Browse Sticky Notes" },
     },
   },
 }
