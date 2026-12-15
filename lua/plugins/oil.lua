@@ -4,7 +4,7 @@ return {
     "stevearc/oil.nvim",
 
     -- Load Oil when opening a directory or when using the keymap
-    lazy = false,
+    lazy = true,
 
     keys = {
       { "-", "<CMD>Oil --float<CR>", desc = "Explorer (Oil, floating)" },
@@ -19,8 +19,8 @@ return {
     },
 
     opts = {
-      -- Oil will take over directory buffers (e.g. `vim .` or `:e src/`)
-      default_file_explorer = true,
+      -- Keep false so Oil does not hijack directory buffers from f:st if re-enabled
+      default_file_explorer = false,
 
       -- Restore window options to previous values when leaving an oil buffer
       restore_win_options = true,

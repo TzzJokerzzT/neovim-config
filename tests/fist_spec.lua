@@ -286,6 +286,202 @@ do
   eq(alive, 0, "S8 kill stopped the process")
 end
 
+-- ── S9: setup_explorer disables netrw and leaves regular files alone ───────
+do
+  local regular = vim.fn.tempname() .. "/plain.lua"
+  write_file(regular, "return 1")
+  vim.cmd.edit(vim.fn.fnameescape(regular))
+  local regular_buf = vim.api.nvim_get_current_buf()
+
+  fist.setup_explorer({ win = { border = "rounded" } })
+  fist.setup_explorer({ win = { border = "rounded" } })
+
+  eq(vim.g.loaded_netrw, 1, "S9 setup_explorer disables netrw")
+  eq(vim.g.loaded_netrwPlugin, 1, "S9 setup_explorer disables netrwPlugin")
+  eq(fist.dir_buffer(regular_buf), nil, "S9 dir_buffer returns nil for a regular file")
+
+  local orig_open = fist.open
+  local called = false
+  fist.open = function()
+    called = true
+  end
+
+  local other = vim.fn.tempname() .. "/other.lua"
+  write_file(other, "return 2")
+  vim.cmd.edit(vim.fn.fnameescape(other))
+  vim.wait(100, function()
+    return called
+  end, 10)
+  fist.open = orig_open
+
+  eq(called, false, "S9 opening a regular file does not trigger f:st")
+end
+
+-- ── S10: startup directory buffer (`nvim <dir>`) is hijacked before VimEnter ─
+do
+  local base = vim.fn.tempname()
+  local work_cwd = base .. "/cwd"
+  local dir = base .. "/startup_dir"
+  local init_lua = base .. "/init.lua"
+  local out_file = base .. "/result.json"
+
+  vim.fn.mkdir(work_cwd, "p")
+  vim.fn.mkdir(dir, "p")
+  local norm_dir = vim.fs.normalize(vim.fn.fnamemodify(dir, ":p"))
+
+  local init_src = ([[
+vim.opt.rtp:prepend(%q)
+vim.cmd.cd(%q)
+local fist = require("lib.fist")
+local did_enter_at_setup = vim.v.vim_did_enter
+local opened = nil
+local opened_before_vim_enter = false
+fist.open = function(o)
+  opened = o
+end
+fist.setup_explorer({ win = { border = "rounded" } })
+
+vim.api.nvim_create_autocmd("VimEnter", {
+  once = true,
+  callback = function()
+    opened_before_vim_enter = (opened ~= nil)
+    vim.schedule(function()
+      vim.wait(300, function()
+        return opened ~= nil
+      end, 10)
+      local dir_buf_deleted = true
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and fist.dir_buffer(b) == %q then
+          dir_buf_deleted = false
+        end
+      end
+      local report = {
+        did_enter_at_setup = did_enter_at_setup,
+        opened_before_vim_enter = opened_before_vim_enter,
+        cwd_is_startup = vim.fs.normalize(vim.fn.getcwd()) == %q,
+        dir_buf_deleted = dir_buf_deleted,
+        cur_buf_is_dir = fist.dir_buffer(vim.api.nvim_get_current_buf()) ~= nil,
+        opened_dir = opened and opened.dir or nil,
+        opened_border = opened and opened.win and opened.win.border or nil,
+      }
+      vim.fn.writefile({ vim.json.encode(report) }, %q)
+      vim.cmd("qa!")
+    end)
+  end,
+})
+]]):format(root, work_cwd, norm_dir, norm_dir, out_file)
+
+  vim.fn.writefile(vim.split(init_src, "\n", { plain = true }), init_lua)
+
+  local job = vim.fn.jobstart({
+    "nvim",
+    "--headless",
+    "--clean",
+    "-u",
+    init_lua,
+    dir,
+  })
+  local code = vim.fn.jobwait({ job }, 10000)[1]
+  eq(code, 0, "S10 headless startup-dir child exited cleanly")
+
+  local raw = vim.fn.filereadable(out_file) == 1 and vim.fn.readfile(out_file)[1] or "{}"
+  local decoded_ok, report = pcall(vim.json.decode, raw)
+  ok(decoded_ok, "S10 child wrote valid JSON report", raw)
+  report = type(report) == "table" and report or {}
+
+  eq(report.did_enter_at_setup, 0, "S10 setup_explorer ran before VimEnter")
+  eq(report.opened_before_vim_enter, false, "S10 f:st waits until VimEnter before opening")
+  eq(report.cwd_is_startup, true, "S10 startup directory hijack updates cwd")
+  eq(report.dir_buf_deleted, true, "S10 directory buffer is deleted after hijack")
+  eq(report.cur_buf_is_dir, false, "S10 current buffer is not a directory buffer")
+  eq(report.opened_dir, norm_dir, "S10 VimEnter passes the startup directory to f:st")
+  eq(report.opened_border, "rounded", "S10 VimEnter forwards the configured window options")
+end
+
+-- ── S11: live session :edit <dir> after VimEnter keeps cwd and opens f:st ──
+do
+  local base = vim.fn.tempname()
+  local work_cwd = base .. "/cwd"
+  local target_dir = base .. "/sub"
+  local file_in_cwd = work_cwd .. "/init.txt"
+  local out_file = base .. "/result.json"
+  local child_script = base .. "/child.lua"
+
+  vim.fn.mkdir(work_cwd, "p")
+  vim.fn.mkdir(target_dir, "p")
+  write_file(file_in_cwd, "hello")
+
+  local norm_cwd = vim.fs.normalize(vim.fn.fnamemodify(work_cwd, ":p"))
+  local norm_target = vim.fs.normalize(vim.fn.fnamemodify(target_dir, ":p"))
+
+  local script_src = ([[
+vim.opt.rtp:prepend(%q)
+vim.cmd.cd(%q)
+local fist = require("lib.fist")
+fist.setup_explorer({ win = { border = "rounded" } })
+
+vim.api.nvim_create_autocmd("VimEnter", {
+  once = true,
+  callback = function()
+    vim.schedule(function()
+      vim.cmd.edit(vim.fn.fnameescape(%q))
+      local prev_buf = vim.api.nvim_get_current_buf()
+      local opened = nil
+      fist.open = function(o)
+        opened = o
+      end
+      vim.cmd.edit(vim.fn.fnameescape(%q))
+      vim.wait(300, function()
+        return opened ~= nil
+      end, 10)
+      local dir_buf_deleted = true
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_valid(b) and fist.dir_buffer(b) == %q then
+          dir_buf_deleted = false
+        end
+      end
+      local report = {
+        did_enter = vim.v.vim_did_enter,
+        cwd_unchanged = vim.fs.normalize(vim.fn.getcwd()) == %q,
+        restored_prev_buf = vim.api.nvim_get_current_buf() == prev_buf,
+        dir_buf_deleted = dir_buf_deleted,
+        opened_dir = opened and opened.dir or nil,
+        opened_border = opened and opened.win and opened.win.border or nil,
+      }
+      vim.fn.writefile({ vim.json.encode(report) }, %q)
+      vim.cmd("qa!")
+    end)
+  end,
+})
+]]):format(root, work_cwd, file_in_cwd, target_dir, norm_target, norm_cwd, out_file)
+
+  vim.fn.writefile(vim.split(script_src, "\n", { plain = true }), child_script)
+
+  local job = vim.fn.jobstart({
+    "nvim",
+    "--headless",
+    "--clean",
+    "-u",
+    "NONE",
+    "-S",
+    child_script,
+  })
+  local code = vim.fn.jobwait({ job }, 10000)[1]
+  eq(code, 0, "S11 headless live-session child exited cleanly")
+
+  local raw = vim.fn.filereadable(out_file) == 1 and vim.fn.readfile(out_file)[1] or "{}"
+  local decoded_ok, report = pcall(vim.json.decode, raw)
+  ok(decoded_ok, "S11 child wrote valid JSON report", raw)
+  report = type(report) == "table" and report or {}
+
+  eq(report.did_enter, 1, "S11 child ran after VimEnter")
+  eq(report.cwd_unchanged, true, "S11 live :edit <dir> does not change cwd")
+  eq(report.restored_prev_buf, true, "S11 live :edit <dir> restores previous buffer")
+  eq(report.dir_buf_deleted, true, "S11 live :edit <dir> deletes the directory buffer")
+  eq(report.opened_dir, norm_target, "S11 live :edit <dir> opens f:st in the target directory")
+  eq(report.opened_border, "rounded", "S11 live :edit <dir> preserves configured window style")
+end
+
 -- ── summary ───────────────────────────────────────────────────────────────
 if #failures > 0 then
   print(("\n%d/%d checks failed\n"):format(#failures, total))

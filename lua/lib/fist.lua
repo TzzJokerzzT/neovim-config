@@ -211,4 +211,93 @@ function M.open(opts)
   return term
 end
 
+---Return the normalized directory path if `buf` is a normal directory buffer,
+---otherwise nil.
+---@param buf integer
+---@return string|nil
+function M.dir_buffer(buf)
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return nil
+  end
+  if vim.bo[buf].buftype ~= "" then
+    return nil
+  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  if name == "" or vim.fn.isdirectory(name) ~= 1 then
+    return nil
+  end
+  return vim.fs.normalize(vim.fn.fnamemodify(name, ":p"))
+end
+
+local function replace_dir_buffer(buf)
+  local target_win
+  if vim.api.nvim_win_get_buf(0) == buf then
+    target_win = vim.api.nvim_get_current_win()
+  else
+    target_win = vim.fn.bufwinid(buf)
+  end
+
+  if target_win > 0 and vim.api.nvim_win_is_valid(target_win) then
+    local alt = vim.fn.bufnr("#")
+    if alt > 0 and alt ~= buf and vim.api.nvim_buf_is_valid(alt) and vim.api.nvim_buf_is_loaded(alt) and not M.dir_buffer(alt) then
+      vim.api.nvim_win_set_buf(target_win, alt)
+    else
+      local empty = vim.api.nvim_create_buf(true, false)
+      vim.api.nvim_win_set_buf(target_win, empty)
+    end
+  end
+
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+end
+
+local function hijack_dir(buf, opts, group)
+  local dir = M.dir_buffer(buf)
+  if not dir then
+    return false
+  end
+
+  replace_dir_buffer(buf)
+
+  if vim.v.vim_did_enter == 0 then
+    pcall(vim.cmd.cd, dir)
+    vim.api.nvim_create_autocmd("VimEnter", {
+      group = group,
+      once = true,
+      callback = function()
+        vim.schedule(function()
+          M.open({ dir = dir, win = opts.win })
+        end)
+      end,
+    })
+  else
+    vim.schedule(function()
+      M.open({ dir = dir, win = opts.win })
+    end)
+  end
+
+  return true
+end
+
+---Register f:st as the default file explorer, disabling netrw and opening f:st
+---whenever Neovim enters a directory buffer.
+---@param opts? { win?: table }
+function M.setup_explorer(opts)
+  opts = opts or {}
+
+  vim.g.loaded_netrw = 1
+  vim.g.loaded_netrwPlugin = 1
+  pcall(vim.api.nvim_del_augroup_by_name, "FileExplorer")
+
+  local group = vim.api.nvim_create_augroup("fist_default_explorer", { clear = true })
+  vim.api.nvim_create_autocmd("BufEnter", {
+    group = group,
+    callback = function(ev)
+      hijack_dir(ev.buf, opts, group)
+    end,
+    desc = "f:st: open directory buffers in f:st",
+  })
+
+  hijack_dir(vim.api.nvim_get_current_buf(), opts, group)
+end
+
 return M

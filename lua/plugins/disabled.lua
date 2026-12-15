@@ -1,5 +1,5 @@
 return {
-  -- Single explorer: Oil owns directory navigation. Snacks' tree explorer would
+  -- Single explorer: f:st owns directory navigation. Snacks' tree explorer would
   -- otherwise be auto-enabled as the default explorer by LazyVim's
   -- `get_defaults` once no explorer extra is listed in `lazyvim.json`.
   {
@@ -13,10 +13,10 @@ return {
     enabled = false,
   },
 
-  -- Oil
+  -- Oil (replaced by f:st as default file explorer)
   {
     "stevearc/oil.nvim",
-    enabled = true,
+    enabled = false,
   },
 
   -- Sidekick

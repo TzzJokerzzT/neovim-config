@@ -11,14 +11,12 @@
 
 -- Window style for the f:st float.
 --
--- Uncommenting a line below is all that is needed to change it: every parameter
--- is commented out on purpose, so this table is empty at runtime and the float
--- keeps the snacks `terminal` style default exactly as it looks today.
+-- Uncommenting or editing a line below customizes the float; anything left
+-- commented out falls back to the snacks `terminal` style default.
 -- Authoritative list: snacks.nvim `lua/snacks/win.lua` (`snacks.win.Config`).
 --
--- lua/plugins/oil.lua already styles its float with `border = "rounded"`,
--- `winblend = 0` and `max_width = 100`; mirroring those three values here makes
--- Oil and f:st look like one tool.
+-- Styling matches the rounded, opaque float style (`border = "rounded"`,
+-- `max_width = 100`, `max_height = 30`).
 local win = {
   border = "rounded", -- "none"|"single"|"double"|"solid"|"shadow"|"bold"|"rounded"|"top"|"right"|"bottom"|"left"|"top_bottom"|"hpad"|"vpad"; an array of 8 strings draws a custom border
   -- title = " f:st ", -- string, drawn on the top edge
@@ -53,12 +51,57 @@ local win = {
   },
 }
 
+local function root_dir()
+  local lv = rawget(_G, "LazyVim")
+  if lv and type(lv.root) == "function" then
+    return lv.root()
+  end
+  return vim.fn.getcwd()
+end
+
 return {
   {
     "folke/snacks.nvim",
     optional = true,
-    lazy = true,
+    init = function()
+      require("lib.fist").setup_explorer({ win = win })
+    end,
     keys = {
+      {
+        "-",
+        function()
+          require("lib.fist").open({ win = win })
+        end,
+        desc = "Explorer (f:st, current dir)",
+      },
+      {
+        "<leader>e",
+        function()
+          require("lib.fist").open({ dir = root_dir(), win = win })
+        end,
+        desc = "Explorer (f:st, root dir)",
+      },
+      {
+        "<leader>E",
+        function()
+          require("lib.fist").open({ dir = vim.fn.getcwd(), win = win })
+        end,
+        desc = "Explorer (f:st, cwd)",
+      },
+      {
+        "<leader>fe",
+        function()
+          require("lib.fist").open({ dir = root_dir(), win = win })
+        end,
+        desc = "Explorer (f:st, root dir)",
+      },
+      {
+        "<leader>fE",
+        function()
+          require("lib.fist").open({ dir = vim.fn.getcwd(), win = win })
+        end,
+        desc = "Explorer (f:st, cwd)",
+      },
       {
         "<leader>fo",
         function()
