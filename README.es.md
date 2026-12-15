@@ -2,7 +2,7 @@
 
 [English](README.md) | **Español** | [Referencia de dependencias externas](doc/external-dependencies.md)
 
-Configuración de Neovim basada en [LazyVim](https://github.com/LazyVim/LazyVim) (Neovim `>= 0.10`, probada en `0.12.6`) optimizada para desarrollo en TypeScript/JavaScript, React, Astro, Tailwind CSS y Rust. Combina navegación flotante con `oil.nvim` + `f:st`, autodetección por proyecto de Biome/ESLint/Prettier, depuración DAP para JS/TS y Rust, plugins locales propios (`projects`, `json_to_ts`, `react_props`, `pomodoro`) y sincronización de temas en vivo con el escritorio **Omarchy**.
+Configuración de Neovim basada en [LazyVim](https://github.com/LazyVim/LazyVim) (Neovim `>= 0.10`, probada en `0.12.6`) optimizada para desarrollo en TypeScript/JavaScript, React, Astro, Tailwind CSS y Rust. Combina `f:st` como explorador de archivos flotante por defecto con `snacks.picker`, autodetección por proyecto de Biome/ESLint/Prettier, depuración DAP para JS/TS y Rust, plugins locales propios (`projects`, `json_to_ts`, `react_props`, `pomodoro`) y sincronización de temas en vivo con el escritorio **Omarchy**.
 
 > [!IMPORTANT]
 > **Configuración optimizada para Omarchy.** Esta configuración se integra directamente con [Omarchy](https://omarchy.org/) (enlace simbólico al tema activo, recarga en vivo con `LazyReload`, transparencia de terminal y puente de portapapeles para Wayland/`tmux`/SSH). **Si la utilizas fuera de Omarchy, debes modificar los archivos acoplados a Omarchy** descritos en [Uso fuera de Omarchy](#uso-fuera-de-omarchy) para que los temas, la opacidad y el portapapeles funcionen correctamente en tu sistema.
@@ -54,7 +54,7 @@ Si utilizas macOS, X11 o cualquier distribución Linux sin Omarchy, aplica los c
 - **Opciones (`lua/config/options.lua`):** `relativenumber = false`, `vim.g.autoformat = true`, `vim.g.lazyvim_prettier_needs_config = true` (evita que Prettier formatee proyectos que usan Biome) y `remote_clipboard.setup()`.
 - **Extras en `lua/config/lazy.lua`:** `lang.typescript`, `formatting.prettier`, `linting.eslint`, `dap.core`, `lang.json`, `lang.markdown`.
 - **Extras en `lazyvim.json`:** `ai.copilot-native`, `coding.mini-surround`, `lang.astro`, `lang.rust`, `lang.tailwind`, `lang.toml`.
-- **Funcionalidades deshabilitadas:** alertas de novedades de LazyVim/Neovim (`lua/plugins/disable-news-alert.lua`), `snacks.explorer`, `snacks.scroll`, `bufferline.nvim`, `sidekick.nvim`, `summon.nvim` y el servidor LSP `angularls`.
+- **Funcionalidades deshabilitadas:** alertas de novedades de LazyVim/Neovim (`lua/plugins/disable-news-alert.lua`), `oil.nvim`, `snacks.explorer`, `snacks.scroll`, `bufferline.nvim`, `sidekick.nvim`, `summon.nvim` y el servidor LSP `angularls`.
 
 ### Autodetección de herramientas JS/TS por proyecto
 
@@ -66,7 +66,7 @@ Si utilizas macOS, X11 o cualquier distribución Linux sin Omarchy, aplica los c
 
 ### Navegación, depuración, autocmds y pruebas
 
-- **Explorador único + buscador TUI:** `oil.nvim` gestiona la navegación de archivos en ventana flotante (`-`, `<leader>e`, `<leader>E`, `<leader>fe`, `<leader>fE`), `f:st` (`fs`) ofrece búsqueda rápida de archivos y contenido en una terminal flotante de Snacks (`<leader>fo`, `<leader>fO`, `<C-t>` para cerrar), y `snacks.picker` cubre los selectores difusos y de TODOs (`<leader>ff`, `<leader>st`, `<leader>sT`).
+- **Explorador único + buscador TUI:** `f:st` (`fs`) gestiona la navegación de directorios y buffers de carpeta (`nvim .`, `:e dir/`) en una terminal flotante de Snacks (`-`, `<leader>e`, `<leader>E`, `<leader>fe`, `<leader>fE`, `<leader>fo`, `<leader>fO`, `<C-t>` para cerrar), mientras `snacks.picker` cubre los selectores difusos y de TODOs (`<leader>ff`, `<leader>st`, `<leader>sT`).
 - **Depuración (`nvim-dap`):** integra `dap.core` + `lang.typescript` + `lang.rust` (`rustaceanvim` + `codelldb`), ampliado mediante `lua/lib/dapjs.lua` y `lua/plugins/dap.lua` para usar `js-debug-adapter` (`pwa-node`) de Mason sin sobrescribir las configuraciones base de LazyVim (`<leader>dS` abre `dap.session()`).
 - **Autocmds (`lua/config/autocmds.lua`):** detección de herramientas del proyecto, verificación única por sesión de `fs`/`fd`/`rg` (`lua/config/toolcheck.lua`) y notificaciones de inicio/fin al grabar macros.
 - **Pruebas automatizadas:** se ejecutan en modo headless con `nvim --clean`:
@@ -79,7 +79,7 @@ Si utilizas macOS, X11 o cualquier distribución Linux sin Omarchy, aplica los c
 
 | Atajo | Modo | Acción | Origen |
 |---|---|---|---|
-| `-`, `<leader>e/E/fe/fE` | `n` | Abrir explorador flotante `oil.nvim` | `lua/plugins/oil.lua` |
+| `-`, `<leader>e/E/fe/fE` | `n` | Abrir explorador flotante `f:st` (actual / raíz / cwd) | `lua/plugins/fist.lua` |
 | `<leader>fo` / `<leader>fO` | `n` | Abrir `f:st` (archivos) / búsqueda `rg` (`<C-t>` cierra el proceso) | `lua/plugins/fist.lua` |
 | `<leader>fs` | `n`, `x` | Buscar y reemplazar en el buffer con `rip-substitute` | `lua/plugins/ripsubsitute.lua` |
 | `<leader>cp` / `<C-s>` | `n` | Copiar ruta relativa / guardar archivo con notificación | `lua/config/keymaps.lua` |
@@ -125,7 +125,7 @@ La configuración carga **78 plugins activos** en `lazy.nvim` (**56 plugins func
 
 | Plugin | Repositorio / Ruta | Descripción |
 |---|---|---|
-| `oil.nvim` | `stevearc/oil.nvim` | Explorador de archivos principal en modo flotante para editar directorios como un buffer (`lua/plugins/oil.lua`). |
+| `oil.nvim` *(deshabilitado)* | `stevearc/oil.nvim` | Configuración previa del explorador flotante basado en buffer (`lua/plugins/oil.lua`), deshabilitada en `lua/plugins/disabled.lua` en favor de `f:st`. |
 | `flash.nvim` | `folke/flash.nvim` | Saltos rápidos por etiquetas y navegación mejorada en búsquedas. |
 | `grug-far.nvim` | `MagicDuck/grug-far.nvim` | Interfaz de búsqueda y reemplazo en todo el proyecto. |
 | `nvim-rip-substitute` | `chrisgrieser/nvim-rip-substitute` | Ventana emergente interactiva de búsqueda y reemplazo con regex en el buffer actual (`lua/plugins/ripsubsitute.lua`). |
@@ -197,7 +197,7 @@ La configuración carga **78 plugins activos** en `lazy.nvim` (**56 plugins func
 
 ### Módulos locales y scripts auxiliares
 
-- **Puente `f:st` (`lua/lib/fist.lua`, `scripts/fist-open`, `lua/plugins/fist.lua`):** Abre `fs` en una terminal flotante de Snacks (`<leader>fo`, `<leader>fO`), abre el archivo elegido en la instancia actual de Neovim mediante `$FIST_CHOICE_FILE` + `--remote-expr` + `fnameescape()`, y asigna `<C-t>` para finalizar y cerrar.
+- **Puente `f:st` (`lua/lib/fist.lua`, `scripts/fist-open`, `lua/plugins/fist.lua`):** Explorador de archivos por defecto (`-`, `<leader>e/E/fe/fE`, además de capturar buffers de directorio con `nvim .` / `:e dir/`). Abre `fs` en una terminal flotante de Snacks (`<leader>fo`, `<leader>fO`), abre el archivo elegido en la instancia actual de Neovim mediante `$FIST_CHOICE_FILE` + `--remote-expr` + `fnameescape()`, y asigna `<C-t>` para finalizar y cerrar.
 - **`json_to_ts` (`lua/lib/json_to_ts.lua`, `plugin/json_to_ts.lua`, `:h json_to_ts`):** Analizador tolerante de JSON y objetos literales que genera interfaces TypeScript con uniones anulables y fusión de arreglos (`:JsonToTs`, `<leader>jt`).
 - **`react_props` (`lua/lib/react_props.lua`, `plugin/react_props.lua`, `:h react_props`):** Inspector flotante de props para componentes React (`<leader>rp`, `<leader>rP`) que resuelve en orden: buffer → importación relativa → definición LSP.
 - **`pomodoro` (`lua/lib/pomodoro.lua`, `ringtone/phone.mp3`):** Temporizador Pomodoro propio integrado en Lualine con sonido de alerta de descanso mediante `mpv`.
@@ -209,7 +209,7 @@ La configuración carga **78 plugins activos** en `lazy.nvim` (**56 plugins func
 
 ### Plugins deshabilitados explícitamente
 
-- `akinsho/bufferline.nvim`, `folke/sidekick.nvim`, `salkhalil/summon.nvim`, `snacks.explorer`, `snacks.scroll`, el LSP `angularls` y los avisos de novedades de LazyVim/Neovim (`lua/plugins/disabled.lua`, `snacks-animated-scrolling-off.lua`, `lsp-local-binaries.lua`, `disable-news-alert.lua`).
+- `stevearc/oil.nvim`, `akinsho/bufferline.nvim`, `folke/sidekick.nvim`, `salkhalil/summon.nvim`, `snacks.explorer`, `snacks.scroll`, el LSP `angularls` y los avisos de novedades de LazyVim/Neovim (`lua/plugins/disabled.lua`, `snacks-animated-scrolling-off.lua`, `lsp-local-binaries.lua`, `disable-news-alert.lua`).
 
 ---
 
@@ -332,7 +332,6 @@ Puntos concretos de mejora y limpieza detectados sobre el estado actual del repo
 2. **Limpieza de plugins y temas:**
    - Eliminar la entrada duplicada `bjarneo/aether.nvim` de `lua/plugins/all-themes.lua` para que solo `omacom/aether.nvim` (`lua/plugins/theme.lua`) gestione `aether`.
    - Reconciliar `lua/plugins/colorscheme.lua` (`cyberpunk_2077` con `lazy = false`) con `lua/plugins/theme.lua` de Omarchy para que ambos no compitan durante el arranque.
-   - Revisar `lazy = true` en `folke/snacks.nvim` dentro de `lua/plugins/fist.lua`, ya que sobrescribe el valor `lazy = false` por defecto de LazyVim para `snacks.nvim`.
    - Decidir si conviene consolidar los plugins solapados de Markdown (`render-markdown.nvim`, `markdown-preview.nvim`, `md-render.nvim`) y de notas/tareas (`Sticky-Notes-for-Nvim-` frente a las notas/TODOs de `projects`).
    - Eliminar el respaldo residual `lua/config/remote_clipboard.lua.bak.JBQq5k`, retirar si ya no se necesitan los archivos deshabilitados (`lua/plugins/sidekick.lua`, `lua/plugins/summon.lua`) y ejecutar `:Lazy clean` para limpiar plugins removidos.
 3. **Portabilidad y automatización:**

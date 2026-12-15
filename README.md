@@ -2,7 +2,7 @@
 
 **English** | [Español](README.es.md) | [External Dependencies Reference](doc/external-dependencies.md)
 
-A [LazyVim](https://github.com/LazyVim/LazyVim)-based Neovim configuration (Neovim `>= 0.10`, tested on `0.12.6`) tuned for TypeScript/JavaScript, React, Astro, Tailwind CSS, and Rust. It pairs floating `oil.nvim` + `f:st` navigation, per-project Biome/ESLint/Prettier auto-detection, JS/TS and Rust DAP debugging, local helper plugins (`projects`, `json_to_ts`, `react_props`, `pomodoro`), and live **Omarchy** desktop theme synchronization.
+A [LazyVim](https://github.com/LazyVim/LazyVim)-based Neovim configuration (Neovim `>= 0.10`, tested on `0.12.6`) tuned for TypeScript/JavaScript, React, Astro, Tailwind CSS, and Rust. It pairs `f:st` as the default floating file explorer with `snacks.picker`, per-project Biome/ESLint/Prettier auto-detection, JS/TS and Rust DAP debugging, local helper plugins (`projects`, `json_to_ts`, `react_props`, `pomodoro`), and live **Omarchy** desktop theme synchronization.
 
 > [!IMPORTANT]
 > **Optimized for Omarchy.** This configuration integrates directly with [Omarchy](https://omarchy.org/) (symlinked active theme, live `LazyReload` hot-reloading, terminal transparency, and a Wayland/`tmux`/SSH clipboard bridge). **If you use this configuration outside Omarchy, you must modify the Omarchy-coupled files** listed in [Using Outside Omarchy](#using-outside-omarchy) so theme loading, opacity, and clipboard behavior work properly on your machine.
@@ -56,7 +56,7 @@ If you run macOS, X11, or any Linux distribution without Omarchy, apply the chan
 - **Options (`lua/config/options.lua`):** `relativenumber = false`, `vim.g.autoformat = true`, `vim.g.lazyvim_prettier_needs_config = true` (prevents Prettier from formatting Biome projects), and `remote_clipboard.setup()`.
 - **LazyVim extras in `lua/config/lazy.lua`:** `lang.typescript`, `formatting.prettier`, `linting.eslint`, `dap.core`, `lang.json`, `lang.markdown`.
 - **LazyVim extras in `lazyvim.json`:** `ai.copilot-native`, `coding.mini-surround`, `lang.astro`, `lang.rust`, `lang.tailwind`, `lang.toml`.
-- **Disabled defaults:** `LazyVim` news alerts (`lua/plugins/disable-news-alert.lua`), `snacks.explorer`, `snacks.scroll`, `bufferline.nvim`, `sidekick.nvim`, `summon.nvim`, and `angularls` LSP.
+- **Disabled defaults:** `LazyVim` news alerts (`lua/plugins/disable-news-alert.lua`), `oil.nvim`, `snacks.explorer`, `snacks.scroll`, `bufferline.nvim`, `sidekick.nvim`, `summon.nvim`, and `angularls` LSP.
 
 ### Per-Project JS/TS Tooling Auto-Detection
 
@@ -68,7 +68,7 @@ If you run macOS, X11, or any Linux distribution without Omarchy, apply the chan
 
 ### Navigation, Debugging, Autocmds & Tests
 
-- **Single explorer + TUI finder:** `oil.nvim` owns directory navigation in floating windows (`-`, `<leader>e`, `<leader>E`, `<leader>fe`, `<leader>fE`), `f:st` (`fs`) handles fast file/content TUI search in a Snacks float (`<leader>fo`, `<leader>fO`, `<C-t>` to kill), and `snacks.picker` handles fuzzy/TODO pickers (`<leader>ff`, `<leader>st`, `<leader>sT`).
+- **Single explorer + TUI finder:** `f:st` (`fs`) owns directory navigation and directory buffers (`nvim .`, `:e dir/`) in a Snacks float (`-`, `<leader>e`, `<leader>E`, `<leader>fe`, `<leader>fE`, `<leader>fo`, `<leader>fO`, `<C-t>` to kill), while `snacks.picker` handles fuzzy/TODO pickers (`<leader>ff`, `<leader>st`, `<leader>sT`).
 - **Debugging (`nvim-dap`):** LazyVim's `dap.core` + `lang.typescript` + `lang.rust` (`rustaceanvim` + `codelldb`), extended by `lua/lib/dapjs.lua` and `lua/plugins/dap.lua` to wire Mason's `js-debug-adapter` (`pwa-node`) without dropping LazyVim's default JS/TS configs (`<leader>dS` opens `dap.session()`).
 - **Autocmds (`lua/config/autocmds.lua`):** Project tool detection, once-per-session `fs`/`fd`/`rg` dependency check (`lua/config/toolcheck.lua`), and macro recording start/stop notifications.
 - **Automated test suites:** Run headless with `nvim --clean`:
@@ -82,7 +82,7 @@ If you run macOS, X11, or any Linux distribution without Omarchy, apply the chan
 
 | Keymap                                       | Mode     | Action                                                                   | Source                           |
 | -------------------------------------------- | -------- | ------------------------------------------------------------------------ | -------------------------------- |
-| `-`, `<leader>e/E/fe/fE`                     | `n`      | Open floating `oil.nvim` explorer                                        | `lua/plugins/oil.lua`            |
+| `-`, `<leader>e/E/fe/fE`                     | `n`      | Open floating `f:st` explorer (current / root / cwd)                     | `lua/plugins/fist.lua`           |
 | `<leader>fo` / `<leader>fO`                  | `n`      | Open `f:st` file finder / `rg` content search (`<C-t>` kills process)    | `lua/plugins/fist.lua`           |
 | `<leader>fs`                                 | `n`, `x` | Open `rip-substitute` buffer search & replace                            | `lua/plugins/ripsubsitute.lua`   |
 | `<leader>cp` / `<C-s>`                       | `n`      | Copy relative file path / save with notification                         | `lua/config/keymaps.lua`         |
@@ -128,7 +128,7 @@ The configuration loads **78 active plugins** in `lazy.nvim` (**56 functional pl
 
 | Plugin                | Repository / Path                        | Description                                                                                                                                                                           |
 | --------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oil.nvim`            | `stevearc/oil.nvim`                      | Primary floating file explorer for editing the filesystem as a buffer (`lua/plugins/oil.lua`).                                                                                        |
+| `oil.nvim` *(disabled)* | `stevearc/oil.nvim`                      | Legacy floating buffer-based explorer config (`lua/plugins/oil.lua`), disabled in `lua/plugins/disabled.lua` in favor of `f:st`.                                                      |
 | `flash.nvim`          | `folke/flash.nvim`                       | Fast jump motions and labeled search targets.                                                                                                                                         |
 | `grug-far.nvim`       | `MagicDuck/grug-far.nvim`                | Multi-file project search and replace panel.                                                                                                                                          |
 | `nvim-rip-substitute` | `chrisgrieser/nvim-rip-substitute`       | Interactive regex search-and-replace popup for the active buffer (`lua/plugins/ripsubsitute.lua`).                                                                                    |
@@ -200,7 +200,7 @@ The configuration loads **78 active plugins** in `lazy.nvim` (**56 functional pl
 
 ### Local Utility Modules & Scripts
 
-- **`f:st` bridge (`lua/lib/fist.lua`, `scripts/fist-open`, `lua/plugins/fist.lua`):** Runs `fs` in a rounded Snacks floating terminal (`<leader>fo`, `<leader>fO`), opens selected files safely in the current Neovim instance via `$FIST_CHOICE_FILE` + `--remote-expr` + `fnameescape()`, and binds `<C-t>` to kill and close.
+- **`f:st` bridge (`lua/lib/fist.lua`, `scripts/fist-open`, `lua/plugins/fist.lua`):** Default file explorer (`-`, `<leader>e/E/fe/fE`, plus `nvim .` / `:e dir/` directory-buffer hijacking). Runs `fs` in a rounded Snacks floating terminal (`<leader>fo`, `<leader>fO`), opens selected files safely in the current Neovim instance via `$FIST_CHOICE_FILE` + `--remote-expr` + `fnameescape()`, and binds `<C-t>` to kill and close.
 - **`json_to_ts` (`lua/lib/json_to_ts.lua`, `plugin/json_to_ts.lua`, `:h json_to_ts`):** Lenient JSON/JS object parser that emits TypeScript interfaces with nullable union and array merging (`:JsonToTs`, `<leader>jt`).
 - **`react_props` (`lua/lib/react_props.lua`, `plugin/react_props.lua`, `:h react_props`):** Floating React component prop inspector (`<leader>rp`, `<leader>rP`) resolving components across buffer → relative import → LSP definition.
 - **`pomodoro` (`lua/lib/pomodoro.lua`, `ringtone/phone.mp3`):** Custom Pomodoro timer displayed in Lualine with break alerts via `mpv`.
@@ -212,7 +212,7 @@ The configuration loads **78 active plugins** in `lazy.nvim` (**56 functional pl
 
 ### Explicitly Disabled Plugins
 
-- `akinsho/bufferline.nvim`, `folke/sidekick.nvim`, `salkhalil/summon.nvim`, `snacks.explorer`, `snacks.scroll`, `angularls` LSP, and LazyVim/Neovim startup news notifications (`lua/plugins/disabled.lua`, `snacks-animated-scrolling-off.lua`, `lsp-local-binaries.lua`, `disable-news-alert.lua`).
+- `stevearc/oil.nvim`, `akinsho/bufferline.nvim`, `folke/sidekick.nvim`, `salkhalil/summon.nvim`, `snacks.explorer`, `snacks.scroll`, `angularls` LSP, and LazyVim/Neovim startup news notifications (`lua/plugins/disabled.lua`, `snacks-animated-scrolling-off.lua`, `lsp-local-binaries.lua`, `disable-news-alert.lua`).
 
 ---
 
@@ -335,7 +335,6 @@ Concrete cleanup and architectural improvements identified across the current re
 2. **Plugin & theme cleanup:**
    - Remove the duplicate `bjarneo/aether.nvim` entry from `lua/plugins/all-themes.lua` so only Omarchy's `omacom/aether.nvim` (`lua/plugins/theme.lua`) manages `aether`.
    - Reconcile `lua/plugins/colorscheme.lua` (`cyberpunk_2077` with `lazy = false`) with Omarchy's `lua/plugins/theme.lua` so both do not race on startup.
-   - Check `lazy = true` on `folke/snacks.nvim` in `lua/plugins/fist.lua`, which overrides LazyVim's `lazy = false` default for `snacks.nvim`.
    - Decide whether to consolidate overlapping Markdown plugins (`render-markdown.nvim`, `markdown-preview.nvim`, `md-render.nvim`) and note tools (`Sticky-Notes-for-Nvim-` vs `projects` notes/TODOs).
    - Delete stale backup `lua/config/remote_clipboard.lua.bak.JBQq5k`, remove disabled placeholder specs (`lua/plugins/sidekick.lua`, `lua/plugins/summon.lua`) if no longer needed, and run `:Lazy clean` to purge uninstalled plugins.
 3. **Portability & automation:**
